@@ -1,4 +1,5 @@
-"""Correlation-id middleware (PY-D7 parity — the .NET LogContextEnrichment equivalent).
+"""Correlation-id middleware (PY-D7 parity — the .NET LogContextEnrichment equivalent), and the
+no-store middleware that puts ``Cache-Control: no-store`` on every reply.
 
 Takes an inbound ``X-Correlation-Id`` header as sent when it is safe to log (or mints a
 UUID), stores it in a ``contextvars.ContextVar`` so the logging filter stamps it on every
@@ -29,6 +30,11 @@ from fastapi import Request
 from app.config import get_settings
 
 CORRELATION_ID_HEADER = "X-Correlation-Id"
+
+# Every reply carries this header, so no browser and no cache on the way keeps a copy of a reply,
+# which may hold a caller's data. The 500 reply is written outside every middleware, so its
+# handler in app.main sends the header itself.
+NO_STORE_HEADER = {"Cache-Control": "no-store"}
 
 # A caller's correlation id is taken as sent only when it matches this. The id comes from
 # outside and is written to the logs and to the reply, so only a run of at most 128 ASCII
@@ -67,6 +73,12 @@ async def correlation_id_middleware(request: Request, call_next):
         if request.url.path not in HEALTH_PATHS:
             _write_request_line(request, status_code, start, correlation_id)
         correlation_id_var.reset(token)
+
+
+async def no_store_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.update(NO_STORE_HEADER)
+    return response
 
 
 def _write_request_line(

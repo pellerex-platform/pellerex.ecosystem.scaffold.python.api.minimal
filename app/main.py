@@ -16,12 +16,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_secrets, get_settings
 from app.health_tester import HealthTester
 from app.logging_config import configure_logging
-from app.middleware import correlation_id_middleware
+from app.middleware import NO_STORE_HEADER, correlation_id_middleware, no_store_middleware
 from app.telemetry import configure_telemetry
 
 # Instantiating the settings validates configuration at boot → fail fast (PY-D21).
@@ -76,10 +77,35 @@ app = FastAPI(
     docs_url="/docs" if show_swagger else None,
     redoc_url="/redoc" if show_swagger else None,
     openapi_url="/openapi.json" if show_swagger else None,
+    # FastAPI 0.165 brought its own telemetry, which records the query string and validation
+    # messages. Switched off, so a new app sends what it sent before that version. Whether Python
+    # apps send request records is an open question for the cyber findings lane.
+    telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False},
 )
+
+# Middleware: the one added last runs first.
+
+# The websites whose browser pages may call this app (cors_allowed_origins in config.{env}.json).
+# With none listed, the default, no CORS handling is added and the app sends no origin headers. A
+# listed website may use any method and header, never with the browser's cookies: callers send
+# their token in the Authorization header. Added first, so the request line below also covers the
+# browser checks (preflights) that Starlette's CORSMiddleware answers by itself.
+if settings.cors_allowed_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_allowed_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        allow_credentials=False,
+    )
 
 # Correlation id + one structured request log line per request (PY-D7 parity).
 app.middleware("http")(correlation_id_middleware)
+
+# Cache-Control: no-store on every reply. Added last, so it also reaches the replies the
+# middleware above write by themselves. The 500 reply is written outside every middleware, so its
+# handler below sends the header too.
+app.middleware("http")(no_store_middleware)
 
 # Routes (all at root — no /api prefix; PY-D12).
 app.include_router(health.router)
@@ -102,4 +128,5 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     return JSONResponse(
         status_code=500,
         content={"error": "internal_server_error", "message": "An unexpected error occurred."},
+        headers=NO_STORE_HEADER,
     )

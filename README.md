@@ -14,6 +14,11 @@ provisioning chain runs against it with no special-casing.
   what the app cannot work without.
 - A sample router (`/v1/hello`, `/v1/echo`) with Pydantic request/response models.
 - Config via **pydantic-settings** (env + `config.{env}.json`), validated at boot (fail fast).
+- Every reply, health and error replies included, carries `Cache-Control: no-store`.
+- The websites whose browser pages may call the app are listed in `cors_allowed_origins`
+  (`config.{env}.json`, or `CORS_ALLOWED_ORIGINS` as a JSON list). There are none by default and
+  none in qualityassurance, staging and production, so the app sends no origin headers. A listed
+  website may use any method and header, never with the browser's cookies.
 - Secrets read from the **CSI tmpfs file mount** via `secrets_dir` — never env vars, never etcd.
 - Telemetry via the first-party **`azure-monitor-opentelemetry`** distro (auto-instruments FastAPI).
 - **Structured logging** (Serilog parity, all stdlib): JSON console + daily-rolling
@@ -31,7 +36,7 @@ provisioning chain runs against it with no special-casing.
 ```
 app/                 FastAPI app: main.py, config.py (Settings + Secrets), telemetry.py,
                      logging_config.py (JSON console + rolling file sinks),
-                     middleware.py (correlation id + request log), routers/
+                     middleware.py (correlation id + request log + no-store), routers/
 config.{env}.json    Per-env config (carries the tokenised App Insights connection string)
 tests/               pytest: routes, config validation, secret-from-tmpfs read
 infrastructure/      Helm chart, secret-provider-class-{env}.yaml, azure-containers-pipelines.yml
