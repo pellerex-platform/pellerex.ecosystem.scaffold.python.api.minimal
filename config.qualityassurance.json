@@ -4,5 +4,6 @@
   "log_file_enabled": true,
   "log_file_directory": "/var/log/app",
   "log_retention_days": 31,
+  "cors_allowed_origins": [],
   "azure_app_insights_connection_string": "<azure-app-insights-connection-string-in-qualityassurance>"
 }

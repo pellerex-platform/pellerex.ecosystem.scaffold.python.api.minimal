@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     # config file (the same way .NET/Node receive it); not secret material (P5 / PY-D7).
     azure_app_insights_connection_string: Optional[str] = None
 
+    # The websites whose browser pages may call this app (CORS), for example
+    # ["https://www.example.com"]. None by default, and none in the qualityassurance, staging and
+    # production config files: with no website listed the app adds no CORS handling and sends no
+    # origin headers. CORS_ALLOWED_ORIGINS, written as a JSON list, overrides the config file.
+    cors_allowed_origins: list[str] = []
+
     @classmethod
     def settings_customise_sources(
         cls,
