@@ -14,7 +14,8 @@ Two deliberately separate sources of truth:
   via ``/proc``/child processes/crash dumps (PY-R13).
 
 No secret value ever sits in the repo, the image, a config file, etcd, or the process
-environment — only the Key Vault *name* is tokenised into the SecretProviderClass.
+environment: the SecretProviderClass names the Key Vault and the secrets to mount, never
+their values.
 """
 
 from __future__ import annotations
