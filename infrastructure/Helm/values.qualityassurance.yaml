@@ -67,9 +67,15 @@ service:
   port: 80
   targetPort: <port-number>
 
+# In the test and staging areas, which the rate card does not bill (BILL-D4), the app books
+# less than in production (the owner's ask of 1 Dec 2026, "in staging, reduce the reservations
+# for everything"): CPU 10m, and memory 128Mi as before, which is one and a half times the
+# 67Mi a Python app made from this template held in its test area on the staging cluster at
+# 11:45 on 1 Dec 2026, rounded up to a whole 64Mi. One reading on a quiet weekday; the limits
+# are unchanged, and the production file keeps its own sizing.
 resources:
   requests:
-    cpu: 100m
+    cpu: 10m
     memory: 128Mi
   limits:
     cpu: 500m
