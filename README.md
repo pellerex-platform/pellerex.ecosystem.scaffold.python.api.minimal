@@ -107,8 +107,9 @@ Settings precedence: env var (`LOG_LEVEL`,
 
 `secret-provider-class-{env}.yaml` names the Key Vault and the vault secrets the app reads,
 never their values. EngineeringOps fills in both when it makes the app; the list of secrets is
-DbConnectionString when a database is made with the app, an empty list when not. No secret
-value ever lands in the repo, image, config, etcd, or process environment.
+Environment, a starter secret it puts in every vault, and DbConnectionString when a database is
+made with the app. An app made without a vault does not mount these files, so it reads no vault
+secret. No secret value ever lands in the repo, image, config, etcd, or process environment.
 
 ## Tokens
 
