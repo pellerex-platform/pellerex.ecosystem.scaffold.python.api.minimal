@@ -105,9 +105,10 @@ Settings precedence: env var (`LOG_LEVEL`,
 | App Insights connection string | `config.{env}.json` token | `<azure-app-insights-connection-string-in-{env}>` |
 | Secret material (e.g. DB) | CSI tmpfs file mount (`/mnt/secrets-store`) | one file per secret, read via `secrets_dir`; never env |
 
-The Key Vault *name* is the only secret-related value tokenised into the repo
-(`secret-provider-class-{env}.yaml`); no secret value ever lands in the repo, image, config,
-etcd, or process environment.
+`secret-provider-class-{env}.yaml` names the Key Vault and the vault secrets the app reads,
+never their values. EngineeringOps fills in both when it makes the app; the list of secrets is
+DbConnectionString when a database is made with the app, an empty list when not. No secret
+value ever lands in the repo, image, config, etcd, or process environment.
 
 ## Tokens
 
