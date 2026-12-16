@@ -67,9 +67,12 @@ service:
   port: 80
   targetPort: <port-number>
 
+# The processor request sets aside a sixteenth of a core, 60m (the owner's A of 17 Dec 2026;
+# the quarter core on the rate card is a burst, not a reservation); the limit of 1 core is
+# the most a copy may use.
 resources:
   requests:
-    cpu: 250m
+    cpu: 60m
     memory: 256Mi
   limits:
     cpu: "1"
