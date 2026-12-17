@@ -1,0 +1,33 @@
+{{- /*
+The autoscaler: Kubernetes adds copies of the app when its copies are busy, and takes them away
+again when they are not, between autoscaling.minReplicas and autoscaling.maxReplicas. A copy
+counts as busy when the copies use more processor on average than
+autoscaling.targetCPUAverageValue, a figure per copy (such as 150m), because the processor a copy
+asks for is far below what it uses when busy, so a share of the request would keep the app at its
+most copies. Only made when autoscaling.enabled is true.
+*/ -}}
+{{- if .Values.autoscaling.enabled }}
+{{- if lt (int .Values.autoscaling.minReplicas) (int .Values.replicaCount) }}
+{{- fail "autoscaling.minReplicas is below replicaCount: the autoscaler would take the app below the copies it always runs" }}
+{{- end }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "RepoUniqueNormalisedIdentifier.fullname" . }}
+  labels:
+    {{- include "RepoUniqueNormalisedIdentifier.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "RepoUniqueNormalisedIdentifier.fullname" . }}
+  minReplicas: {{ required "autoscaling.minReplicas: the fewest copies the autoscaler keeps" .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ required "autoscaling.maxReplicas: the most copies the autoscaler adds up to" .Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: AverageValue
+          averageValue: {{ required "autoscaling.targetCPUAverageValue: the processor a copy uses on average before another copy is added, such as 150m" .Values.autoscaling.targetCPUAverageValue }}
+{{- end }}
