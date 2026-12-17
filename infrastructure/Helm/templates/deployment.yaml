@@ -5,7 +5,19 @@ metadata:
   labels:
     {{- include "RepoUniqueNormalisedIdentifier.labels" . | nindent 4 }}
 spec:
-  {{- if not .Values.autoscaling.enabled }}
+  # The copies the app runs. With autoscaling off, replicaCount. With it on, the copies the live
+  # deployment runs now, read at each deploy, and never fewer than the autoscaler's floor: leaving
+  # the number out instead would drop the app to one copy at the first deploy with autoscaling on,
+  # until the autoscaler caught up, and writing the floor would undo the autoscaler's copies at
+  # every deploy. A dry run, which cannot read the live deployment, writes the floor.
+  {{- if .Values.autoscaling.enabled }}
+  {{- $live := lookup "apps/v1" "Deployment" .Release.Namespace (include "RepoUniqueNormalisedIdentifier.fullname" .) }}
+  {{- $running := 0 }}
+  {{- if $live }}
+  {{- $running = int $live.spec.replicas }}
+  {{- end }}
+  replicas: {{ max $running (int .Values.autoscaling.minReplicas) }}
+  {{- else }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
   strategy:

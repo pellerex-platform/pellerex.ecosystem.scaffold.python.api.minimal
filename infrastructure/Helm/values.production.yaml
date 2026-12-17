@@ -78,11 +78,16 @@ resources:
     cpu: "1"
     memory: 512Mi
 
+# Off: the app runs replicaCount copies. Switched on, Kubernetes keeps the app between minReplicas
+# and maxReplicas copies, adding one when the copies use more than targetCPUAverageValue of
+# processor each on average (templates/hpa.yaml). In production every copy counts on the app's
+# bill, so maxReplicas is also the most the app can grow to cost. In an app with a database, the
+# most copies times the connections each one may hold must stay within the database's limit.
 autoscaling:
   enabled: false
-  minReplicas: 1
-  maxReplicas: 100
-  targetCPUUtilizationPercentage: 80
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUAverageValue: 150m
 
 nodeSelector: {}
 
