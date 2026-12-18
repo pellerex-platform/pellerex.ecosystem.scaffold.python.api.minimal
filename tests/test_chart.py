@@ -1,7 +1,8 @@
 """The chart's Kubernetes checks act on the health test, which runs once a minute: out of traffic
 after two failed tests, restarted after five, about 5 minutes, and an answer that takes over 5
-seconds counts as failed. Its autoscaler is off until the app's owner switches it on. And its pod
-holds no token for the Kubernetes API."""
+seconds counts as failed. Its autoscaler is off until the app's owner switches it on. Its pod
+holds no token for the Kubernetes API. And a pod that stops waits 15 seconds first, so the calls
+it holds finish, with up to 2 minutes in all to leave."""
 
 from pathlib import Path
 
@@ -101,3 +102,33 @@ def test_the_pod_holds_no_token_for_the_kubernetes_api():
     indent = account[: len(account) - len(account.lstrip())]
 
     assert f"{indent}automountServiceAccountToken: false" in chart
+
+
+def test_a_pod_that_stops_waits_15_seconds_before_the_app_is_told_to_stop():
+    # The front door stops sending to the pod first, and the calls it holds finish, their records
+    # with them, as in the platform charts. The wait sits in the app container, beside its
+    # imagePullPolicy.
+    chart = CHART.read_text(encoding="utf-8").splitlines()
+    (pull_policy,) = [line for line in chart if line.strip().startswith("imagePullPolicy:")]
+    indent = pull_policy[: len(pull_policy) - len(pull_policy.lstrip())]
+    start = chart.index(f"{indent}lifecycle:")
+
+    assert chart[start : start + 4] == [
+        f"{indent}lifecycle:",
+        f"{indent}  preStop:",
+        f"{indent}    sleep:",
+        f"{indent}      seconds: 15",
+    ]
+
+
+def test_a_pod_that_stops_has_up_to_2_minutes_in_all_to_leave():
+    # The 15 second wait, then the time the app takes to finish its calls, and spare. Set once, in
+    # the pod spec beside serviceAccountName, and in no values file.
+    chart = CHART.read_text(encoding="utf-8").splitlines()
+    (account,) = [line for line in chart if line.strip().startswith("serviceAccountName:")]
+    indent = account[: len(account) - len(account.lstrip())]
+    stop_times = [line for line in chart if "terminationGracePeriodSeconds" in line]
+
+    assert stop_times == [f"{indent}terminationGracePeriodSeconds: 120"]
+    for values in HELM.glob("values*.yaml"):
+        assert "terminationGracePeriodSeconds" not in values.read_text(encoding="utf-8")

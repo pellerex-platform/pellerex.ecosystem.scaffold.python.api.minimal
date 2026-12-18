@@ -22,8 +22,8 @@ provisioning chain runs against it with no special-casing.
 - Secrets read from the **CSI tmpfs file mount** via `secrets_dir` — never env vars, never etcd.
 - Telemetry via the first-party **`azure-monitor-opentelemetry`** distro: a request record for
   every call, none dropped by sampling, with no query text and none for the health routes, and
-  records of the app's outgoing calls, but none of the distro's own calls to its settings address
-  (`app/telemetry.py`).
+  records of the app's outgoing calls, also with no query text, but none of the distro's own calls
+  to its settings address. Every record names the app as its cloud role (`app/telemetry.py`).
 - **Structured logging** (Serilog parity, all stdlib): JSON console + daily-rolling
   `log-<date>.log`/`.json` files + App Insights (the distro exports the `app` logger) —
   enriched with service name/version/environment and a per-request `X-Correlation-Id`.
@@ -31,7 +31,9 @@ provisioning chain runs against it with no special-casing.
 - Helm chart (`Deployment`+`Service`+`serviceaccount`) whose Kubernetes checks take a pod out of
   traffic after two failed health tests and restart it after five, with pod/container
   hardening: read-only root FS, dropped capabilities, `runAsNonRoot`, seccomp `RuntimeDefault`,
-  and no service account token in the pod (`automountServiceAccountToken: false`).
+  and no service account token in the pod (`automountServiceAccountToken: false`). A pod that
+  stops waits 15 seconds first (`preStop`), so the calls it holds finish with their records, and
+  has up to 2 minutes in all to leave (`terminationGracePeriodSeconds: 120`).
   There is no `Ingress`: ProxyApi is the only front door to the product.
 - CI pipeline: `pip install` → `pip-audit` → unit tests with coverage → docker build → push.
 

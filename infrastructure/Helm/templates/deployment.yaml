@@ -51,6 +51,11 @@ spec:
       # Pod-level hardening (P14 / PY-D20): runAsNonRoot, seccomp RuntimeDefault, etc.
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      # The most a pod may take to leave, all in: the 15 second wait (preStop below), then the
+      # time the app takes to finish the calls it holds, and spare. When the time is up,
+      # Kubernetes stops the pod outright. The same as the platform charts (plan step 1274), for
+      # every app made from a template (the owner's A of 19 Dec 2026).
+      terminationGracePeriodSeconds: 120
       containers:
         - name: {{ .Chart.Name }}
           # Container-level hardening (P14 / PY-D20): read-only root FS, drop ALL caps,
@@ -59,6 +64,13 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # A 15 second wait before the app is told to stop, so the front door stops sending to
+          # the pod first and the calls it holds finish, their records with them, before the app
+          # stops. Kubernetes runs the wait itself, so the image needs nothing for it.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 15
           env:
             {{- range $k, $v := .Values.env }}
             - name: {{ $v.name | quote }}

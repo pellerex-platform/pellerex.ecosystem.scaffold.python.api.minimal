@@ -23,17 +23,22 @@ def client():
 
 
 @pytest.fixture
-def outgoing_call_instrumentation_removed_afterwards():
-    """For a test that runs configure_telemetry, which instruments the outgoing calls made with
-    requests and urllib3 for the whole process: the instrumentation is removed after the test, so
-    the other tests run without it."""
+def telemetry_set_up_undone_afterwards():
+    """For a test that runs configure_telemetry, which sets up the whole process: it instruments
+    the outgoing calls made with requests and urllib3, and names the app in OTEL_SERVICE_NAME. Both
+    are undone after the test, so the other tests run without them."""
     from opentelemetry.instrumentation.requests import RequestsInstrumentor
     from opentelemetry.instrumentation.urllib3 import URLLib3Instrumentor
 
+    app_name_before = os.environ.get("OTEL_SERVICE_NAME")
     yield
     for instrumentor in (RequestsInstrumentor(), URLLib3Instrumentor()):
         if instrumentor.is_instrumented_by_opentelemetry:
             instrumentor.uninstrument()
+    if app_name_before is None:
+        os.environ.pop("OTEL_SERVICE_NAME", None)
+    else:
+        os.environ["OTEL_SERVICE_NAME"] = app_name_before
 
 
 @pytest.fixture

@@ -148,7 +148,7 @@ def test_a_record_written_outside_a_request_gets_no_id():
 
 
 def test_the_app_insights_handler_stamps_the_id_on_the_records_it_ships(
-    monkeypatch, outgoing_call_instrumentation_removed_afterwards
+    monkeypatch, telemetry_set_up_undone_afterwards
 ):
     shipped: list[str | None] = []
 

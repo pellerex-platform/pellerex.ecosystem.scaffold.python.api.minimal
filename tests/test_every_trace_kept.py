@@ -40,7 +40,7 @@ os._exit(0)
 
 
 def test_the_monitor_library_is_told_to_keep_every_trace(
-    monkeypatch, outgoing_call_instrumentation_removed_afterwards
+    monkeypatch, telemetry_set_up_undone_afterwards
 ):
     asked: dict = {}
     monkeypatch.setattr(

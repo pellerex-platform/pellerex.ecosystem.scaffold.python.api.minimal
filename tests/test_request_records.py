@@ -144,7 +144,7 @@ def test_the_request_line_is_written_in_the_operation_of_its_request_record(reco
 
 
 def test_an_app_with_a_connection_string_records_its_requests(
-    build_app_with, spans, monkeypatch, outgoing_call_instrumentation_removed_afterwards
+    build_app_with, spans, monkeypatch, telemetry_set_up_undone_afterwards
 ):
     monkeypatch.setattr(
         "azure.monitor.opentelemetry.configure_azure_monitor", lambda **options: None
