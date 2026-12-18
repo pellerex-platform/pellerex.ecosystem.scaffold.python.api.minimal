@@ -1,6 +1,7 @@
 """The chart's Kubernetes checks act on the health test, which runs once a minute: out of traffic
 after two failed tests, restarted after five, about 5 minutes, and an answer that takes over 5
-seconds counts as failed. And its autoscaler is off until the app's owner switches it on."""
+seconds counts as failed. Its autoscaler is off until the app's owner switches it on. And its pod
+holds no token for the Kubernetes API."""
 
 from pathlib import Path
 
@@ -89,3 +90,14 @@ def test_the_autoscaler_acts_on_every_setting_the_values_files_give_it():
 
     for setting in autoscaling_settings(values):
         assert f".Values.autoscaling.{setting} }}}}" in autoscaler
+
+
+def test_the_pod_holds_no_token_for_the_kubernetes_api():
+    # The app never calls the Kubernetes API, and the vault is read with the node's own identity,
+    # so the pod is given no service account token. The setting sits beside serviceAccountName in
+    # the pod spec.
+    chart = CHART.read_text(encoding="utf-8").splitlines()
+    (account,) = [line for line in chart if line.strip().startswith("serviceAccountName:")]
+    indent = account[: len(account) - len(account.lstrip())]
+
+    assert f"{indent}automountServiceAccountToken: false" in chart

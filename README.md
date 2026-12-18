@@ -20,14 +20,18 @@ provisioning chain runs against it with no special-casing.
   none in qualityassurance, staging and production, so the app sends no origin headers. A listed
   website may use any method and header, never with the browser's cookies.
 - Secrets read from the **CSI tmpfs file mount** via `secrets_dir` — never env vars, never etcd.
-- Telemetry via the first-party **`azure-monitor-opentelemetry`** distro (auto-instruments FastAPI).
+- Telemetry via the first-party **`azure-monitor-opentelemetry`** distro: a request record for
+  every call, none dropped by sampling, with no query text and none for the health routes, and
+  records of the app's outgoing calls, but none of the distro's own calls to its settings address
+  (`app/telemetry.py`).
 - **Structured logging** (Serilog parity, all stdlib): JSON console + daily-rolling
   `log-<date>.log`/`.json` files + App Insights (the distro exports the `app` logger) —
   enriched with service name/version/environment and a per-request `X-Correlation-Id`.
 - Multi-stage **`python:3.12-slim`** Dockerfile (builder venv → clean slim runtime), non-root.
 - Helm chart (`Deployment`+`Service`+`serviceaccount`) whose Kubernetes checks take a pod out of
   traffic after two failed health tests and restart it after five, with pod/container
-  hardening: read-only root FS, dropped capabilities, `runAsNonRoot`, seccomp `RuntimeDefault`.
+  hardening: read-only root FS, dropped capabilities, `runAsNonRoot`, seccomp `RuntimeDefault`,
+  and no service account token in the pod (`automountServiceAccountToken: false`).
   There is no `Ingress`: ProxyApi is the only front door to the product.
 - CI pipeline: `pip install` → `pip-audit` → unit tests with coverage → docker build → push.
 
@@ -80,7 +84,7 @@ three sinks like the .NET scaffold's Serilog:
 
 1. **Console** — JSON to stdout (always; collected by the platform). uvicorn's lifecycle logs
    flow through the same sinks; its plain access log is replaced by one structured request
-   line per request.
+   line per request. The Azure SDK's own loggers write their warnings and errors only.
 2. **Files** — daily-rolling `log-<date>.log` (text) + `log-<date>.json` (JSON) under
    `log_file_directory` (default `logs` locally, `/var/log/app` in-cluster on a writable
    `emptyDir`), pruned after `log_retention_days`.
