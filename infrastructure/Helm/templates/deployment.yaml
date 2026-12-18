@@ -44,6 +44,10 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "RepoUniqueNormalisedIdentifier.serviceAccountName" . }}
+      # No key to the cluster's own API in the pod: the app never calls that API, and the vault is
+      # read with the node's own identity (useVMManagedIdentity in the secret provider class files),
+      # not with this key. An app that comes to need the cluster's API sets this to true.
+      automountServiceAccountToken: false
       # Pod-level hardening (P14 / PY-D20): runAsNonRoot, seccomp RuntimeDefault, etc.
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}

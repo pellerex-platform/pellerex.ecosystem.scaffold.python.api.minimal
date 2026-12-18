@@ -174,7 +174,8 @@ def configure_logging(settings) -> None:
     Root-level wiring means every logger (``app.*``, ``uvicorn.*``) flows through the same
     sinks. uvicorn's own plain-text handlers are removed so its records are structured too;
     ``uvicorn.access`` is silenced because the correlation middleware already emits one
-    structured line per request (the .NET request-logging equivalent).
+    structured line per request (the .NET request-logging equivalent). The Azure SDK writes its
+    warnings and errors only.
     """
     level = getattr(logging, settings.log_level.upper(), logging.INFO)
     correlation_filter = CorrelationIdFilter()
@@ -215,3 +216,8 @@ def configure_logging(settings) -> None:
     access = logging.getLogger("uvicorn.access")
     access.handlers = []
     access.propagate = False
+
+    # The Azure SDK's own loggers (azure.core, azure.monitor.opentelemetry and the rest) write an
+    # INFO line for every send to App Insights and every live metrics check, several a second. Only
+    # their warnings and errors reach the logs, or what the app's own level lets through if higher.
+    logging.getLogger("azure").setLevel(max(level, logging.WARNING))

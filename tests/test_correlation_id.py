@@ -147,7 +147,9 @@ def test_a_record_written_outside_a_request_gets_no_id():
     assert not hasattr(record, LOG_FIELD)
 
 
-def test_the_app_insights_handler_stamps_the_id_on_the_records_it_ships(monkeypatch):
+def test_the_app_insights_handler_stamps_the_id_on_the_records_it_ships(
+    monkeypatch, outgoing_call_instrumentation_removed_afterwards
+):
     shipped: list[str | None] = []
 
     class Exporter(logging.Handler):
@@ -156,7 +158,7 @@ def test_the_app_insights_handler_stamps_the_id_on_the_records_it_ships(monkeypa
         def emit(self, record: logging.LogRecord) -> None:
             shipped.append(getattr(record, LOG_FIELD, None))
 
-    def attach_exporter(connection_string: str, logger_name: str) -> None:
+    def attach_exporter(connection_string: str, logger_name: str, **options) -> None:
         logging.getLogger(logger_name).addHandler(Exporter())
 
     monkeypatch.setattr("azure.monitor.opentelemetry.configure_azure_monitor", attach_exporter)

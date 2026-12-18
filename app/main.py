@@ -23,7 +23,7 @@ from app.config import get_secrets, get_settings
 from app.health_tester import HealthTester
 from app.logging_config import configure_logging
 from app.middleware import NO_STORE_HEADER, correlation_id_middleware, no_store_middleware
-from app.telemetry import configure_telemetry
+from app.telemetry import configure_telemetry, instrument_requests
 
 # Instantiating the settings validates configuration at boot → fail fast (PY-D21).
 settings = get_settings()
@@ -33,9 +33,11 @@ settings = get_settings()
 configure_logging(settings)
 logger = logging.getLogger("app")
 
-# Telemetry must be configured BEFORE the FastAPI app is created so the Azure Monitor
-# distro auto-instruments it (P5 / PY-D7).
-configure_telemetry(settings.azure_app_insights_connection_string, logger_name="app")
+# Telemetry is configured before the FastAPI app is created, and the app records its requests
+# once it is built, below (P5 / PY-D7).
+telemetry_configured = configure_telemetry(
+    settings.azure_app_insights_connection_string, logger_name="app"
+)
 
 # Routers are imported after telemetry is configured.
 from app.routers import health, hello  # noqa: E402
@@ -78,10 +80,16 @@ app = FastAPI(
     redoc_url="/redoc" if show_swagger else None,
     openapi_url="/openapi.json" if show_swagger else None,
     # FastAPI 0.165 brought its own telemetry, which records the query string and validation
-    # messages. Switched off, so a new app sends what it sent before that version. Whether Python
-    # apps send request records is an open question for the cyber findings lane.
+    # messages. Switched off: the request records come from instrument_requests below, which keeps
+    # the query text out.
     telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False},
 )
+
+# A request record for each call, none for the health addresses (app/telemetry.py). Only when
+# telemetry is configured: without a connection string the records would go nowhere. The app's
+# middleware, added below, is inside the recorded request, so its log lines carry its operation.
+if telemetry_configured:
+    instrument_requests(app)
 
 # Middleware: the one added last runs first.
 
