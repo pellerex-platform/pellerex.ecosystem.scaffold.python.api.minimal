@@ -15,6 +15,11 @@ variables:
   - name: pythonVersion
     value: "3.12"
 
+  # Buildx keeps its builders in this folder rather than in Docker's settings folder, which the
+  # DockerHub sign-in below moves to a folder of its own, so every step finds the same builder.
+  - name: BUILDX_CONFIG
+    value: "$(Agent.TempDirectory)/buildx"
+
 steps:
   - checkout: self
     lfs: true
@@ -36,6 +41,19 @@ steps:
       . .venv/bin/activate
       pip-audit --strict --requirement requirements.txt
     displayName: "pip-audit (supply-chain gate)"
+
+  # The image is built for both kinds of machine chip, x64 and ARM, under one tag, as in the
+  # GitHub build, so the app can run on either kind of machine and each pulls its own half. This
+  # agent is x64: QEMU lets it run, under emulation, the build lines that must run on ARM itself,
+  # such as installing the image's own packages, while the Dockerfile compiles the code on the
+  # agent's own chip wherever the result is the same for both. A Buildx builder of its own builds
+  # both halves. Both are set up before the unit tests, so the image build reuses what the tests
+  # built. Each tool's image is named by its version and its content.
+  - script: |
+      set -e
+      docker run --privileged --rm docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
+      docker buildx create --name both-chip-types --driver docker-container --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c --bootstrap --use
+    displayName: "Set up QEMU and Buildx for both chip types"
 
   # The unit tests run in the Dockerfile's unit-tests stage, as in the GitHub build. Their
   # results and coverage are kept as the test-coverage artifact, which Pellerex reads after
@@ -66,30 +84,35 @@ steps:
       artifactName: "$(projectName)"
     displayName: "Upload Artifacts"
 
-  # The image is also tagged with the full commit it was built from, so a release can
-  # deploy this build by its own tag and a pod that restarts pulls that same image again,
-  # never a newer build. latest and v1.0.0 are still pushed as before.
-  - task: Docker@2
-    inputs:
-      repository: "$(dockerRepositoryName)"
-      command: "build"
-      Dockerfile: "**/Dockerfile"
-      tags: |
-        $(Build.SourceVersion)
-        latest
-        v1.0.0
+  # Both halves are built on every branch, so a change that breaks the ARM half shows before it
+  # reaches the target branch. Only the build cache keeps them: the target branch pushes them below.
+  - script: docker buildx build --platform linux/amd64,linux/arm64 --output type=cacheonly .
+    displayName: "Build the image for both chip types"
 
-  # Only the target branch pushes. On every other branch this step is left out of the
+  # Only the target branch pushes. On every other branch these steps are left out of the
   # pipeline, so a run there never asks for the DockerHub connection, which Azure DevOps gives
   # to the target branch alone.
   - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/<target-branch>') }}:
     - task: Docker@2
-      displayName: Push
       inputs:
-        command: push
+        command: "login"
         containerRegistry: "DockerHub"
-        repository: "$(dockerRepositoryName)"
-        tags: |
-          $(Build.SourceVersion)
-          latest
-          v1.0.0
+      displayName: "Sign in to DockerHub"
+
+    # The image is also tagged with the full commit it was built from, so a release can deploy
+    # this build by its own tag and a pod that restarts pulls that same image again, never a
+    # newer build. latest and v1.0.0 are still pushed as before. Each tag holds both halves,
+    # which the build above left in the build cache.
+    - script: >-
+        docker buildx build --platform linux/amd64,linux/arm64 --push
+        --tag "$(dockerRepositoryName):$(Build.SourceVersion)"
+        --tag "$(dockerRepositoryName):latest"
+        --tag "$(dockerRepositoryName):v1.0.0" .
+      displayName: Push
+
+    - task: Docker@2
+      inputs:
+        command: "logout"
+        containerRegistry: "DockerHub"
+      displayName: "Sign out of DockerHub"
+      condition: always()
