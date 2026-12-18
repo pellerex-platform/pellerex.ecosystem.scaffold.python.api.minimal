@@ -12,12 +12,15 @@ opencensus is intentionally NOT used (the Django scaffold's deprecated path) —
 from __future__ import annotations
 
 import logging
+import os
 import re
 
 from fastapi import FastAPI
-from opentelemetry.trace import Span
+from opentelemetry.context import Context
+from opentelemetry.sdk import trace as trace_sdk
+from opentelemetry.trace import Span, SpanKind
 
-from app.logging_config import CorrelationIdFilter
+from app.logging_config import SERVICE_NAME, CorrelationIdFilter
 from app.middleware import HEALTH_PATHS
 
 logger = logging.getLogger("app")
@@ -71,10 +74,19 @@ def configure_telemetry(connection_string: str | None, logger_name: str = "app")
     try:
         from azure.monitor.opentelemetry import configure_azure_monitor
 
+        # Every record the app sends names the app (its cloud role in App Insights), as the Go and
+        # Java templates name theirs: the library takes the role from the service name, and without
+        # one every record says unknown_service:python. The name is given in OTEL_SERVICE_NAME,
+        # before the library is set up, because the library reads it from that setting for every
+        # record, its own counts of what it has sent (Item_Success_Count and the others) included.
+        # A resource given in code would not reach those counts: they come from a meter the library
+        # makes itself. SERVICE_NAME is the one source, so it replaces any value set before.
+        os.environ["OTEL_SERVICE_NAME"] = SERVICE_NAME
         configure_azure_monitor(
             connection_string=connection_string,
             logger_name=logger_name,
             sampling_ratio=SAMPLING_RATIO_KEEPING_EVERY_TRACE,
+            span_processors=[_OutgoingCallQueryTextRemovingSpanProcessor()],
             instrumentation_options={name: {"enabled": False} for name in INSTRUMENTED_BY_THE_APP},
         )
         _instrument_outgoing_calls()
@@ -111,14 +123,16 @@ def instrument_requests(app: FastAPI) -> None:
     )
 
 
-def _remove_query_text(span: Span, scope: dict) -> None:
+def _remove_query_text(span: Span, scope: dict | None = None) -> None:
     """Removes the query text (the part of the address after the question mark) from the address
-    of the request record: it can carry values the caller or the platform's gateway adds to a
-    call, and no log holds a query string (the scaffold safe defaults, decided 29 Nov 2026).
+    of a request record or an outgoing call record: it can carry values the caller or the
+    platform's gateway adds to a call, and no log holds a query string (the scaffold safe
+    defaults, decided 29 Nov 2026).
 
-    The FastAPI instrumentation runs this as each request starts. The record's address comes from
-    the call's full address, http.url (or url.full with the newer attribute names), which holds
-    the query; the path the record is named for holds none.
+    The FastAPI instrumentation runs this as each request starts, with the call's scope, and
+    _OutgoingCallQueryTextRemovingSpanProcessor as each outgoing call starts. The record's address
+    comes from the call's full address, http.url (or url.full with the newer attribute names),
+    which holds the query; the path the record is named for holds none.
     """
     # A call the sampling leaves out has a span that records nothing and holds no attributes.
     if not span.is_recording():
@@ -127,6 +141,24 @@ def _remove_query_text(span: Span, scope: dict) -> None:
         address = span.attributes.get(attribute)
         if isinstance(address, str) and "?" in address:
             span.set_attribute(attribute, address.split("?", 1)[0])
+
+
+class _OutgoingCallQueryTextRemovingSpanProcessor(trace_sdk.SpanProcessor):
+    """Records each outgoing call of the app without the query text of its address, as the .NET
+    and Java templates do: the record keeps the address up to the question mark, its name (the
+    method and the path), the answer and the time the call took. The call itself still goes out
+    with its query.
+
+    The monitor library runs it as each record (span) starts, whichever library makes the call:
+    requests and urllib3, which the app instruments itself, and urllib, the Python standard
+    library's, which the monitor library instruments. Each of them gives the record its address
+    as it starts it, and the record is sent once the call has ended. A request record loses its
+    query text in instrument_requests, so only outgoing calls are handled here.
+    """
+
+    def on_start(self, span: trace_sdk.Span, parent_context: Context | None = None) -> None:
+        if span.kind is SpanKind.CLIENT:
+            _remove_query_text(span)
 
 
 def _instrument_outgoing_calls() -> None:
