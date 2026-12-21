@@ -42,7 +42,9 @@ NO_STORE_HEADER = {"Cache-Control": "no-store"}
 ACCEPTABLE_CORRELATION_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
 
 # The health routes (:mod:`app.routers.health`). Kubernetes calls them once a minute and the
-# health test writes its own line, so a request line for them would only repeat it.
+# health test writes its own line, so a request line for them would only repeat it. The database
+# check, /health/database, is left out on purpose: only Pellerex's move job calls it, rarely, and
+# its line shows when a move checked.
 HEALTH_PATHS = frozenset({"/health/startup", "/health/live", "/health/ready"})
 
 correlation_id_var: ContextVar[str] = ContextVar("correlation_id", default="")

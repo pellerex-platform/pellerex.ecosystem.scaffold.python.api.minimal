@@ -12,6 +12,14 @@ provisioning chain runs against it with no special-casing.
   (`app/health_tester.py`) and writes one log line per test; calls to them write no request line.
   A new app has nothing to test: give the tester a `HealthCheck` in `app/main.py`'s lifespan for
   what the app cannot work without.
+- A database check at `/health/database`, beside the health routes and not one of them
+  (`app/database_check.py`). Each call signs in to the database `DbConnectionString` names and
+  sends one `SELECT 1`, within 5 seconds, and answers `{"database": "reached"}` (200),
+  `{"database": "not-reached"}` (503), or `{"database": "none"}` (200) when the app has no
+  connection string; why a check failed goes in one log line. The health test does not run it, so
+  a database that is down never takes the app out of traffic or restarts it. Pellerex's move job
+  asks it before it moves the app to its other cloud. It uses Microsoft's SQL Server driver,
+  `mssql-python`, whose three system libraries the Dockerfile installs.
 - A sample router (`/v1/hello`, `/v1/echo`) with Pydantic request/response models.
 - Config via **pydantic-settings** (env + `config.{env}.json`), validated at boot (fail fast).
 - Every reply, health and error replies included, carries `Cache-Control: no-store`.

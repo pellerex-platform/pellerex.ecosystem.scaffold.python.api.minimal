@@ -62,6 +62,27 @@ paths:
             text/plain:
               schema:
                 $ref: "#/components/schemas/HealthAnswer"
+  /health/database:
+    get:
+      summary: Database check
+      description: >-
+        Whether this copy of the app reaches the database its connection string names: one
+        SELECT 1, within 5 seconds, run on each call. Not part of the health test. Who may
+        call it is the front door's decision: only Pellerex's own move job.
+      tags: [Health]
+      responses:
+        "200":
+          description: The database answered (reached), or the app has no connection string (none).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatabaseCheckAnswer"
+        "503":
+          description: The database was not reached, or did not answer within 5 seconds (not-reached). The reason is in the log only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DatabaseCheckAnswer"
   /v1/hello:
     get:
       summary: Sample endpoint
@@ -97,6 +118,13 @@ components:
     HealthAnswer:
       type: string
       enum: [Healthy, Unhealthy]
+    DatabaseCheckAnswer:
+      type: object
+      required: [database]
+      properties:
+        database:
+          type: string
+          enum: [reached, not-reached, none]
     HelloResponse:
       type: object
       properties:

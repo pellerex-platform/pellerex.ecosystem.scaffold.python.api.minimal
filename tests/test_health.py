@@ -61,7 +61,7 @@ def test_after_a_failed_test_live_and_ready_answer_unhealthy_with_no_reason(clie
 
 
 def test_health_is_at_root_not_under_api(client):
-    # The proxy bypasses auth+metering on the root /health/* paths only — there must be no
+    # The front door leaves uncounted only the three root /health/ paths, so there must be no
     # /api-prefixed variant (PY-D12).
     assert client.get("/api/health/startup").status_code == 404
 

@@ -5,7 +5,8 @@ Run with::
     uvicorn app.main:app --host 0.0.0.0 --port <port-number>   # PY-D5
 
 Health routes are served at the **root** (``/health/{startup,live,ready}``) with no ``/api``
-prefix — the proxy bypasses auth + metering on exactly those three paths (P2 / PY-D12).
+prefix: the front door (ProxyApi) never counts or meters a call to exactly those three paths
+(P2 / PY-D12).
 """
 
 from __future__ import annotations
