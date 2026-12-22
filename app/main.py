@@ -35,9 +35,13 @@ configure_logging(settings)
 logger = logging.getLogger("app")
 
 # Telemetry is configured before the FastAPI app is created, and the app records its requests
-# once it is built, below (P5 / PY-D7).
+# once it is built, below (P5 / PY-D7): to Application Insights when the app has a connection
+# string, and to the shard's node collector when the shard names one (plan step 179).
 telemetry_configured = configure_telemetry(
-    settings.azure_app_insights_connection_string, logger_name="app"
+    settings.azure_app_insights_connection_string,
+    logger_name="app",
+    node_collector_endpoint=settings.node_collector_endpoint,
+    environment=settings.environment,
 )
 
 # Routers are imported after telemetry is configured.
@@ -87,8 +91,9 @@ app = FastAPI(
 )
 
 # A request record for each call, none for the health addresses (app/telemetry.py). Only when
-# telemetry is configured: without a connection string the records would go nowhere. The app's
-# middleware, added below, is inside the recorded request, so its log lines carry its operation.
+# telemetry is configured: with neither a connection string nor a node collector the records would
+# go nowhere. The app's middleware, added below, is inside the recorded request, so its log lines
+# carry its operation.
 if telemetry_configured:
     instrument_requests(app)
 

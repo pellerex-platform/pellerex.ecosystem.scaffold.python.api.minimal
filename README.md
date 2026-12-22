@@ -32,6 +32,10 @@ provisioning chain runs against it with no special-casing.
   every call, none dropped by sampling, with no query text and none for the health routes, and
   records of the app's outgoing calls, also with no query text, but none of the distro's own calls
   to its settings address. Every record names the app as its cloud role (`app/telemetry.py`).
+- Traces to the shard's node collector over OTLP gRPC when the shard names one
+  (`OTEL_EXPORTER_OTLP_ENDPOINT`, from the chart's `nodeCollectorEndpoint`, empty by default):
+  each request and each outgoing call, over HTTP and to the database, every one kept, each naming
+  the app and its environment (`app/node_collector.py`). With no address the app sends no OTLP.
 - **Structured logging** (Serilog parity, all stdlib): JSON console + daily-rolling
   `log-<date>.log`/`.json` files + App Insights (the distro exports the `app` logger) —
   enriched with service name/version/environment and a per-request `X-Correlation-Id`.
@@ -49,6 +53,7 @@ provisioning chain runs against it with no special-casing.
 
 ```
 app/                 FastAPI app: main.py, config.py (Settings + Secrets), telemetry.py,
+                     node_collector.py (traces to the shard's node collector),
                      logging_config.py (JSON console + rolling file sinks),
                      middleware.py (correlation id + request log + no-store), routers/
 config.{env}.json    Per-env config (carries the tokenised App Insights connection string)
@@ -117,6 +122,7 @@ Settings precedence: env var (`LOG_LEVEL`,
 |---|---|---|
 | Config | env vars + `config.{ENVIRONMENT}.json` | `ENVIRONMENT` is required; validated at boot |
 | App Insights connection string | `config.{env}.json` token | `<azure-app-insights-connection-string-in-{env}>` |
+| Node collector address | `OTEL_EXPORTER_OTLP_ENDPOINT`, from the chart's `nodeCollectorEndpoint` | empty by default: no OTLP; on AWS `http://otel-collector.monitoring:4317` |
 | Secret material (e.g. DB) | CSI tmpfs file mount (`/mnt/secrets-store`) | one file per secret, read via `secrets_dir`; never env |
 
 `secret-provider-class-{env}.yaml` names the Key Vault and the vault secrets the app reads,
