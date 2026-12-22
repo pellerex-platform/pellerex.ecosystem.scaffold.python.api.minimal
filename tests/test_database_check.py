@@ -16,7 +16,7 @@ import pytest
 
 from app import database_check
 from app.config import Secrets, get_secrets
-from app.database_check import read_driver_settings
+from app.database_check import DatabaseCheckUnreadableConnectionString, read_driver_settings
 
 # The form EngineeringOps writes into the app's vault (its DatabaseConnectionStringPattern), with
 # a made-up server, database, user and password. The password holds "=", as one EngineeringOps
@@ -86,12 +86,14 @@ class StandInDatabase:
 
 
 def refused_sign_in() -> mssql_python.OperationalError:
-    """The driver's error for a refused sign-in, with the server's words, which name the user and
-    the server."""
+    """The driver's error for a refused sign-in, made as the driver makes it: its numbers, and the
+    server's words, which name the user and the server."""
     return mssql_python.OperationalError(
-        "Login failed",
+        "Invalid authorization specification",
         "[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Login failed for user "
         "'tezt-orders-user'. Cannot open server 'tezt-sql' requested by the login.",
+        sqlstate="28000",
+        native_error=18456,
     )
 
 
@@ -213,12 +215,11 @@ def test_the_database_check_answers_not_reached_when_the_database_refuses_the_si
     reply = client.get("/health/database")
 
     assert (reply.status_code, reply.json()) == (503, {"database": "not-reached"})
+    # The driver's numbers only: the server's words name the user and the server.
     assert [(line.levelname, line.getMessage()) for line in database_check_lines()] == [
         (
             "WARNING",
-            "Database check: the database was not reached (OperationalError: Driver Error: Login "
-            "failed; DDBC Error: [Microsoft][SQL Server]Login failed for user "
-            "'tezt-orders-user'. Cannot open server 'tezt-sql' requested by the login.)",
+            "Database check: the database was not reached (SQL error 18456, SQLSTATE 28000)",
         )
     ]
 
@@ -271,17 +272,41 @@ def test_the_answer_holds_no_connection_string_server_name_or_error_text_whateve
     assert (reply.status_code, reply.text) == (503, NOT_REACHED_REPLY)
 
 
-def test_the_log_line_says_why_the_check_failed_and_never_holds_the_password(
-    client, give_the_app, stand_in_database, database_check_lines
+@pytest.mark.parametrize(
+    ("sign_in_failure", "reason"),
+    [
+        (
+            mssql_python.OperationalError(
+                "Client unable to establish connection",
+                "[Microsoft][ODBC Driver 18 for SQL Server]TCP Provider: tezt-sql unreachable",
+                sqlstate="08001",
+            ),
+            "SQLSTATE 08001",
+        ),
+        (
+            mssql_python.OperationalError(
+                "Client unable to establish connection", "[Microsoft][SQL Server]tezt-sql said no"
+            ),
+            "OperationalError",
+        ),
+        (ConnectionError(f"could not sign in to tezt-sql with {PASSWORD}"), "ConnectionError"),
+    ],
+    ids=[
+        "a driver error with no SQL error number",
+        "a driver error with no numbers",
+        "any other error",
+    ],
+)
+def test_the_log_line_names_any_failure_without_its_text(
+    client, give_the_app, stand_in_database, database_check_lines, sign_in_failure, reason
 ):
-    stand_in_database(sign_in_failure=ConnectionError(f"could not sign in with {PASSWORD}"))
+    stand_in_database(sign_in_failure=sign_in_failure)
     give_the_app(PELLEREX_CONNECTION_STRING)
 
     client.get("/health/database")
 
     assert [line.getMessage() for line in database_check_lines()] == [
-        "Database check: the database was not reached "
-        "(ConnectionError: could not sign in with <password>)"
+        f"Database check: the database was not reached ({reason})"
     ]
 
 
@@ -295,8 +320,33 @@ def test_the_log_line_names_a_setting_the_check_does_not_read_but_never_its_valu
 
     assert database.sign_ins == []
     assert [line.getMessage() for line in database_check_lines()] == [
-        "Database check: the database was not reached (ValueError: the connection string holds "
-        "a setting the check does not read: 'data source')"
+        "Database check: the database was not reached (the connection string holds a setting "
+        "the check does not read: 'data source')"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("setting_left_out", "word"),
+    [
+        ("Server=tcp:tezt-sql.database.windows.net,1433;", "server"),
+        ("Initial Catalog=tezt-orders;", "database"),
+        ("User ID=tezt-orders-user;", "user"),
+        (f"Password={PASSWORD};", "password"),
+    ],
+    ids=["no server", "no database", "no user", "no password"],
+)
+def test_the_database_check_answers_not_reached_without_a_sign_in_when_a_needed_setting_is_missing(
+    client, give_the_app, stand_in_database, database_check_lines, setting_left_out, word
+):
+    database = stand_in_database()
+    give_the_app(PELLEREX_CONNECTION_STRING.replace(setting_left_out, ""))
+
+    reply = client.get("/health/database")
+
+    assert (reply.status_code, reply.text) == (503, NOT_REACHED_REPLY)
+    assert database.sign_ins == []
+    assert [line.getMessage() for line in database_check_lines()] == [
+        f"Database check: the database was not reached (the connection string names no {word})"
     ]
 
 
@@ -384,7 +434,7 @@ def test_reading_takes_the_drivers_own_spellings_as_they_are():
 
 
 def test_reading_refuses_a_part_with_no_equals_sign_without_repeating_it():
-    with pytest.raises(ValueError) as refusal:
+    with pytest.raises(DatabaseCheckUnreadableConnectionString) as refusal:
         read_driver_settings("Server=tezt-sql;tezt-secret-looking-part")
 
     assert str(refusal.value) == "a part of the connection string has no '='"

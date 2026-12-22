@@ -8,7 +8,9 @@ so a database that is down never takes the app's copies out of service or restar
 
 Its answer is one word, the same in every Pellerex API template: ``reached``, ``not-reached``, or
 ``none`` when the app has no connection string. Why a check failed goes in one log line of the
-app's own, never in the answer, and never with the connection string or its password.
+app's own, never in the answer. The line gives the driver's error numbers, never the database's
+own words, which name the user, the server and the caller's address, and never the connection
+string or its password.
 
 The connection string is the one EngineeringOps writes into the app's vault, in the form .NET
 reads: ``Server=tcp:<server>,1433;Initial Catalog=<database>;Persist Security Info=False;User
@@ -55,7 +57,21 @@ DATABASE_CHECK_SETTINGS_LEFT_OUT = frozenset(
 DATABASE_CHECK_DRIVER_SWITCH_WORDS = {"true": "yes", "false": "no"}
 DATABASE_CHECK_SWITCH_SETTINGS = frozenset({"encrypt", "trustservercertificate"})
 
+# The settings no sign-in goes without, by the driver's names, each with the word the log line
+# uses for it. A string that names no one of them answers not-reached without a sign-in.
+DATABASE_CHECK_REQUIRED_SETTINGS = {
+    "server": "server",
+    "database": "database",
+    "uid": "user",
+    "pwd": "password",
+}
+
 logger = logging.getLogger("app.database_check")
+
+
+class DatabaseCheckUnreadableConnectionString(ValueError):
+    """A connection string the check cannot sign in with. Its text names a setting, never a
+    value, so the log line can carry it as it is."""
 
 
 class DatabaseCheckAnswer(StrEnum):
@@ -78,7 +94,6 @@ async def check_database(connection_string: str | None) -> DatabaseCheckAnswer:
         return DatabaseCheckAnswer.NONE
 
     time_limit = asyncio.timeout(DATABASE_CHECK_TIME_LIMIT_SECONDS)
-    driver_settings: dict[str, str] = {}
     try:
         async with time_limit:
             driver_settings = read_driver_settings(connection_string)
@@ -95,7 +110,7 @@ async def check_database(connection_string: str | None) -> DatabaseCheckAnswer:
         else:
             logger.warning(
                 "Database check: the database was not reached (%s)",
-                _describe_failure(error, driver_settings.get("pwd")),
+                _describe_failure(error),
             )
         return DatabaseCheckAnswer.NOT_REACHED
     return DatabaseCheckAnswer.REACHED
@@ -107,8 +122,9 @@ def read_driver_settings(connection_string: str) -> dict[str, str]:
     The string is split at each ``;`` and each part at its first ``=``: a password EngineeringOps
     makes can hold ``=`` but never ``;`` (CommonLayer's ``GenerateRandomPassword``). Names are read
     in any case. A value in quotes is not unquoted, as EngineeringOps writes none. A part the check
-    cannot read raises ``ValueError`` naming the setting, never its value: the driver ignores a
-    setting it does not know when it is handed one by name, and the check never guesses.
+    cannot read, or a string that names no server, database, user or password, raises
+    ``DatabaseCheckUnreadableConnectionString`` naming the setting, never its value: the driver
+    ignores a setting it does not know when it is handed one by name, and the check never guesses.
     """
     driver_settings: dict[str, str] = {}
     for part in connection_string.split(";"):
@@ -116,19 +132,24 @@ def read_driver_settings(connection_string: str) -> dict[str, str]:
             continue
         name, equals_sign, value = part.partition("=")
         if not equals_sign:
-            raise ValueError("a part of the connection string has no '='")
+            raise DatabaseCheckUnreadableConnectionString(
+                "a part of the connection string has no '='"
+            )
         name = name.strip().lower()
         if name in DATABASE_CHECK_SETTINGS_LEFT_OUT:
             continue
         driver_name = DATABASE_CHECK_DRIVER_SETTING_NAMES.get(name)
         if driver_name is None:
-            raise ValueError(
+            raise DatabaseCheckUnreadableConnectionString(
                 f"the connection string holds a setting the check does not read: {name!r}"
             )
         value = value.strip()
         if driver_name in DATABASE_CHECK_SWITCH_SETTINGS:
             value = DATABASE_CHECK_DRIVER_SWITCH_WORDS.get(value.lower(), value)
         driver_settings[driver_name] = value
+    for driver_name, word in DATABASE_CHECK_REQUIRED_SETTINGS.items():
+        if not driver_settings.get(driver_name):
+            raise DatabaseCheckUnreadableConnectionString(f"the connection string names no {word}")
     return driver_settings
 
 
@@ -151,11 +172,20 @@ def _sign_in_and_read(driver_settings: dict[str, str]) -> None:
         connection.close()
 
 
-def _describe_failure(error: Exception, password: str | None) -> str:
-    """The error's type and text for the log line. The driver's texts hold no password, and any
-    text that still held the connection's password gets ``<password>`` in its place. A string the
-    check could not read gives no password: its error is the check's own, which holds no value."""
-    description = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
-    if not password:
-        return description
-    return description.replace(password, "<password>")
+def _describe_failure(error: Exception) -> str:
+    """Why the check failed, in words that name no user, server, database or address.
+
+    A driver error gives its numbers only: SQL Server's own (18456 for a refused sign-in) and the
+    ODBC state (28000), as its text names the user and the server. The check's own error names a
+    setting, never its value, so it is given as it is. Any other error gives only its type.
+    """
+    if isinstance(error, DatabaseCheckUnreadableConnectionString):
+        return str(error)
+    if not isinstance(error, mssql_python.Error):
+        return type(error).__name__
+    numbers = []
+    if error.native_error is not None:
+        numbers.append(f"SQL error {error.native_error}")
+    if error.sqlstate:
+        numbers.append(f"SQLSTATE {error.sqlstate}")
+    return ", ".join(numbers) or type(error).__name__
