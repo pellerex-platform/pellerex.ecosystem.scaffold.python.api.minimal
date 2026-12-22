@@ -2,8 +2,17 @@
 # musl has no prebuilt wheels for pydantic-core/etc, so alpine would compile from source
 # (slow, fragile, bloated). slim gets prebuilt wheels.
 
+# ---- Base: Python with the system libraries Microsoft's SQL Server driver needs ----
+# The driver (mssql-python, used by app/database_check.py) brings its own ODBC driver, which on
+# Debian loads these three, as Microsoft's installation page for the driver lists them. The unit
+# tests (through the builder) and the runtime image both start from here, so both have them.
+FROM python:3.12-slim AS python-with-sql-server-driver-libraries
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libltdl7 libkrb5-3 libgssapi-krb5-2 \
+    && rm -rf /var/lib/apt/lists/*
+
 # ---- Builder: resolve pinned deps into an isolated venv ----
-FROM python:3.12-slim AS builder
+FROM python-with-sql-server-driver-libraries AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -50,7 +59,7 @@ FROM scratch AS unit-test-results
 COPY --from=unit-tests /unit-test-results /
 
 # ---- Runtime: clean slim image, copy only the venv + app (no build toolchain) ----
-FROM python:3.12-slim AS runtime
+FROM python-with-sql-server-driver-libraries AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -15,3 +15,6 @@ uvicorn[standard]==0.55.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
 azure-monitor-opentelemetry==1.8.12
+# Microsoft's SQL Server driver, for the database check (app/database_check.py). On Linux it needs
+# three system libraries, which the Dockerfile installs.
+mssql-python==1.20.0

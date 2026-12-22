@@ -58,6 +58,12 @@ def test_the_chart_restarts_the_pod_after_5_minutes_of_failed_tests():
     }
 
 
+def test_no_kubernetes_check_calls_the_database_check():
+    # The database check signs in to the database on every call, so a Kubernetes check calling it
+    # would take the pod out of traffic, and restart it, whenever the database is down.
+    assert "/health/database" not in CHART.read_text(encoding="utf-8")
+
+
 def autoscaling_settings(values: str) -> dict[str, str]:
     """The settings under autoscaling in a values file."""
     lines = values.splitlines()
