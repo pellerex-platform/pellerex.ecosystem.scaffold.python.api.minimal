@@ -178,6 +178,12 @@ def _describe_failure(error: Exception) -> str:
     A driver error gives its numbers only: SQL Server's own (18456 for a refused sign-in) and the
     ODBC state (28000), as its text names the user and the server. The check's own error names a
     setting, never its value, so it is given as it is. Any other error gives only its type.
+
+    18456 can also mean the database is missing. SQL Server answers a sign-in to a database that
+    does not exist with two errors, 4060 (it cannot open the database) and then 18456, but the
+    driver hands the check only the second: mssql-python 1.20.0 raises 18456 with SQLSTATE 28000
+    for a missing database and for a wrong password alike, with either of its two engines, and
+    4060 is in neither the error's numbers nor its text. The line can name only what it is given.
     """
     if isinstance(error, DatabaseCheckUnreadableConnectionString):
         return str(error)
