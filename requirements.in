@@ -15,6 +15,11 @@ uvicorn[standard]==0.55.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
 azure-monitor-opentelemetry==1.8.12
+# Sends the app's traces over OTLP gRPC to its shard's node collector, when the shard names one
+# (app/node_collector.py). Its version is the distro's OpenTelemetry SDK version: they are
+# released together. The database, urllib and httpx instrumentation that path also uses comes
+# with the distro, like the FastAPI one.
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
 # Microsoft's SQL Server driver, for the database check (app/database_check.py). On Linux it needs
 # three system libraries, which the Dockerfile installs.
 mssql-python==1.20.0

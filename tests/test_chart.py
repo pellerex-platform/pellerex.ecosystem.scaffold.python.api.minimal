@@ -138,3 +138,27 @@ def test_a_pod_that_stops_has_up_to_2_minutes_in_all_to_leave():
     assert stop_times == [f"{indent}terminationGracePeriodSeconds: 120"]
     for values in HELM.glob("values*.yaml"):
         assert "terminationGracePeriodSeconds" not in values.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("environment", ["production", "staging", "qualityassurance"])
+def test_no_values_file_names_a_node_collector_so_the_app_sends_no_otlp(environment):
+    # The address that switches the traces to a shard's node collector on comes with the
+    # templates' AWS values, not here.
+    values = (HELM / f"values.{environment}.yaml").read_text(encoding="utf-8").splitlines()
+
+    assert 'nodeCollectorEndpoint: ""' in values
+
+
+def test_the_pod_is_given_the_node_collector_address_only_when_the_shard_names_one():
+    # Inside the with block, an empty value writes nothing: the variable is left out of the pod.
+    chart = CHART.read_text(encoding="utf-8").splitlines()
+    start = [line.strip() for line in chart].index("{{- with .Values.nodeCollectorEndpoint }}")
+    indent = chart[start][: len(chart[start]) - len(chart[start].lstrip())]
+
+    assert chart[start : start + 4] == [
+        f"{indent}{{{{- with .Values.nodeCollectorEndpoint }}}}",
+        f"{indent}- name: OTEL_EXPORTER_OTLP_ENDPOINT",
+        f"{indent}  value: {{{{ . | quote }}}}",
+        f"{indent}{{{{- end }}}}",
+    ]
+    assert sum("OTEL_EXPORTER_OTLP_ENDPOINT" in line for line in chart) == 1
