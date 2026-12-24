@@ -212,12 +212,12 @@ os._exit(0)
 
 def run_in_a_process_of_its_own(script: str, tmp_path: Path, *args: str, **environment: str):
     """Runs the script with the app's folder on the path and in production, as a pod runs it,
-    with nothing from the test's own surroundings that names an app, a collector or a monitor."""
+    with nothing from the test's own surroundings that names an app or a collector. It has no
+    Application Insights, whatever the app's own config holds: a test that wants it names it."""
     left_out = {
         "OTEL_SERVICE_NAME",
         "OTEL_EXPORTER_OTLP_ENDPOINT",
         "OTEL_RESOURCE_ATTRIBUTES",
-        "AZURE_APP_INSIGHTS_CONNECTION_STRING",
     }
     run = subprocess.run(
         [sys.executable, "-c", script, *args],
@@ -227,6 +227,7 @@ def run_in_a_process_of_its_own(script: str, tmp_path: Path, *args: str, **envir
             "PYTHONPATH": str(ROOT),
             "ENVIRONMENT": "production",
             "LOG_FILE_ENABLED": "false",
+            "AZURE_APP_INSIGHTS_CONNECTION_STRING": "",
             # The monitor library keeps the records it could not send in the temporary folder.
             "TMPDIR": str(tmp_path),
             # No call to the monitor library's settings address at Microsoft, and none of its usage
