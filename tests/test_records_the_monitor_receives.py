@@ -179,6 +179,18 @@ def test_the_monitor_library_own_counts_of_what_it_sent_name_the_app_too(records
     assert {record["tags"]["ai.cloud.role"] for record in own_counts} == {SERVICE_NAME}
 
 
+def test_the_line_of_a_failed_request_carries_the_same_id_as_its_request_line(records_sent):
+    _, received = records_sent
+    ids = {
+        line.get("message") or line["exceptions"][0]["message"]: line["properties"]["CorrelationId"]
+        for line in (record["data"]["baseData"] for record in received)
+        if "CorrelationId" in (line.get("properties") or {})
+    }
+
+    (request_line,) = [text for text in ids if text.startswith("HTTP GET /v1/fails responded 500")]
+    assert ids["Unhandled error on GET /v1/fails"] == ids[request_line]
+
+
 def test_no_outgoing_call_record_holds_the_query_text_whichever_library_made_the_call(
     records_sent,
 ):

@@ -23,7 +23,13 @@ from fastapi.responses import JSONResponse
 from app.config import get_secrets, get_settings
 from app.health_tester import HealthTester
 from app.logging_config import configure_logging
-from app.middleware import NO_STORE_HEADER, correlation_id_middleware, no_store_middleware
+from app.middleware import (
+    CORRELATION_ID_HEADER,
+    NO_STORE_HEADER,
+    correlation_id_middleware,
+    get_or_create_correlation_id,
+    no_store_middleware,
+)
 from app.node_collector import is_node_collector_named
 from app.request_operation import name_each_request
 from app.telemetry import configure_telemetry, instrument_requests
@@ -144,9 +150,16 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     # Global handler — generic 500 envelope, NO stack trace in the response (P15 / PY-D21 / J4).
-    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    # It runs outside every middleware, so it puts the request's id on its line and on the reply.
+    correlation_id = get_or_create_correlation_id(request)
+    logger.exception(
+        "Unhandled error on %s %s",
+        request.method,
+        request.url.path,
+        extra={"CorrelationId": correlation_id},
+    )
     return JSONResponse(
         status_code=500,
         content={"error": "internal_server_error", "message": "An unexpected error occurred."},
-        headers=NO_STORE_HEADER,
+        headers={**NO_STORE_HEADER, CORRELATION_ID_HEADER: correlation_id},
     )

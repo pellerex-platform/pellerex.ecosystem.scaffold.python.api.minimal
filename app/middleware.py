@@ -4,7 +4,8 @@ no-store middleware that puts ``Cache-Control: no-store`` on every reply.
 Takes an inbound ``X-Correlation-Id`` header as sent when it is safe to log (or mints a
 UUID), stores it in a ``contextvars.ContextVar`` so the logging filter stamps it on every
 record produced within the request (console, files, and the App Insights export alike),
-echoes it on the response, and emits one structured line per request: the same request log
+echoes it on the response (the handler of unhandled errors in app.main does both itself, as it
+runs outside every middleware), and emits one structured line per request: the same request log
 the .NET/Go/Node/Java scaffolds produce. Requests to the health routes write no line.
 
 The request line's ``extra`` attribute names are a CONTRACT with the Pellerex portal's
@@ -59,10 +60,21 @@ def get_correlation_id() -> str:
     return correlation_id_var.get()
 
 
+def get_or_create_correlation_id(request: Request) -> str:
+    """The request's correlation id: the caller's when it is safe to log, a new one otherwise.
+
+    Kept on the request itself, so whatever asks later gets the same one. The handler of unhandled
+    errors in app.main does: it runs outside every middleware, where get_correlation_id has none.
+    """
+    if not hasattr(request.state, "correlation_id"):
+        sent = request.headers.get(CORRELATION_ID_HEADER, "")
+        acceptable = ACCEPTABLE_CORRELATION_ID.fullmatch(sent)
+        request.state.correlation_id = sent if acceptable else str(uuid.uuid4())
+    return request.state.correlation_id
+
+
 async def correlation_id_middleware(request: Request, call_next):
-    correlation_id = request.headers.get(CORRELATION_ID_HEADER, "")
-    if not ACCEPTABLE_CORRELATION_ID.fullmatch(correlation_id):
-        correlation_id = str(uuid.uuid4())
+    correlation_id = get_or_create_correlation_id(request)
     token = correlation_id_var.set(correlation_id)
     start = time.perf_counter()
     status_code = 500  # reported if call_next raises (the 500 handler responds)

@@ -123,7 +123,8 @@ Every record carries `service.name` / `service.version` / `deployment.environmen
 request has a correlation id: an inbound `X-Correlation-Id` is taken as sent when it is at most
 128 characters of ASCII letters, digits, hyphens, underscores and dots, and any other, or none,
 is replaced with a new UUID. The id is always echoed on the response, and every record written
-while the request is served carries it as `CorrelationId`, in every sink.
+while the request is served carries it as `CorrelationId`, in every sink. The reply to a request
+that fails and the record of its error carry it too.
 
 Settings precedence: env var (`LOG_LEVEL`,
 `LOG_FILE_ENABLED`, `LOG_FILE_DIRECTORY`, `LOG_RETENTION_DAYS`) > `config.{env}.json` > default.
