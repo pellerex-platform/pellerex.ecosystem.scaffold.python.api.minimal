@@ -32,10 +32,11 @@ provisioning chain runs against it with no special-casing.
   every call, none dropped by sampling, with no query text and none for the health routes, and
   records of the app's outgoing calls, also with no query text, but none of the distro's own calls
   to its settings address. Every record names the app as its cloud role (`app/telemetry.py`).
-- Traces to the shard's node collector over OTLP gRPC when the shard names one
+- Traces and log lines to the shard's node collector over OTLP gRPC when the shard names one
   (`OTEL_EXPORTER_OTLP_ENDPOINT`, from the chart's `nodeCollectorEndpoint`, empty by default):
-  each request and each outgoing call, over HTTP and to the database, every one kept, each naming
-  the app and its environment (`app/node_collector.py`). With no address the app sends no OTLP.
+  each request, each outgoing call, over HTTP and to the database, and each line of the `app`
+  logger, every one naming the app and its environment (`app/node_collector.py`). With no address
+  the app sends no OTLP.
 - **Structured logging** (Serilog parity, all stdlib): JSON console + daily-rolling
   `log-<date>.log`/`.json` files + App Insights (the distro exports the `app` logger) —
   enriched with service name/version/environment and a per-request `X-Correlation-Id`.
@@ -53,7 +54,9 @@ provisioning chain runs against it with no special-casing.
 
 ```
 app/                 FastAPI app: main.py, config.py (Settings + Secrets), telemetry.py,
-                     node_collector.py (traces to the shard's node collector),
+                     node_collector.py (traces and log lines to the shard's node collector),
+                     node_collector_records.py (what each of them carries there, and its limits),
+                     request_operation.py (the request's name on them),
                      logging_config.py (JSON console + rolling file sinks),
                      middleware.py (correlation id + request log + no-store), routers/
 config.{env}.json    Per-env config (carries the tokenised App Insights connection string)
@@ -107,6 +110,15 @@ three sinks like the .NET scaffold's Serilog:
    exporter to the `app` logger, so every `app.*` record also lands in App Insights
    (in-process, no collector).
 
+On a shard that names a node collector, every `app.*` record also goes there, or only there when
+there is no connection string, with the same text, level and fields as in App Insights. There, a
+request's own span, each of its lines and each of its outgoing calls also carry the request's name
+as `RequestOperation`: its method and route, such as `GET /v1/orders/{id}`, never the address as it
+was called. At most 50 records go in one call, and a long text is cut (32,768
+bytes for a line's text or an error's stack, 4,096 for any other value) and ends in `[cut]`. A
+collector that does not answer slows and fails no request: when too many records wait, the oldest
+are dropped.
+
 Every record carries `service.name` / `service.version` / `deployment.environment`. Every
 request has a correlation id: an inbound `X-Correlation-Id` is taken as sent when it is at most
 128 characters of ASCII letters, digits, hyphens, underscores and dots, and any other, or none,
@@ -122,7 +134,7 @@ Settings precedence: env var (`LOG_LEVEL`,
 |---|---|---|
 | Config | env vars + `config.{ENVIRONMENT}.json` | `ENVIRONMENT` is required; validated at boot |
 | App Insights connection string | `config.{env}.json` token | `<azure-app-insights-connection-string-in-{env}>` |
-| Node collector address | `OTEL_EXPORTER_OTLP_ENDPOINT`, from the chart's `nodeCollectorEndpoint` | empty by default: no OTLP; on AWS `http://otel-collector.monitoring:4317` |
+| Node collector address | `OTEL_EXPORTER_OTLP_ENDPOINT`, from the chart's `nodeCollectorEndpoint` | empty by default: no OTLP; on AWS `http://customer-apps-collector.monitoring:4317` |
 | Secret material (e.g. DB) | CSI tmpfs file mount (`/mnt/secrets-store`) | one file per secret, read via `secrets_dir`; never env |
 
 `secret-provider-class-{env}.yaml` names the Key Vault and the vault secrets the app reads,

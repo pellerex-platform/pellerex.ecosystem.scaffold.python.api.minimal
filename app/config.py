@@ -73,10 +73,11 @@ class Settings(BaseSettings):
     # config file (the same way .NET/Node receive it); not secret material (P5 / PY-D7).
     azure_app_insights_connection_string: Optional[str] = None
 
-    # The address of the shard's node collector, where the app sends its traces over OTLP gRPC
-    # (app/node_collector.py): on AWS http://otel-collector.monitoring:4317. The chart sets it in
-    # OTEL_EXPORTER_OTLP_ENDPOINT, OpenTelemetry's own name for it, from its nodeCollectorEndpoint
-    # value, and leaves it out when the value is empty, the default: then the app sends no OTLP.
+    # The address of the shard's node collector, where the app sends its traces and log lines over
+    # OTLP gRPC (app/node_collector.py): on AWS http://customer-apps-collector.monitoring:4317. The
+    # chart sets it in OTEL_EXPORTER_OTLP_ENDPOINT, OpenTelemetry's own name for it, from its
+    # nodeCollectorEndpoint value, and leaves it out when the value is empty, the default: then the
+    # app sends no OTLP.
     node_collector_endpoint: Optional[str] = Field(
         default=None, validation_alias="OTEL_EXPORTER_OTLP_ENDPOINT"
     )

@@ -8,8 +8,8 @@ and :func:`instrument_requests` makes the app, once it is built, record its requ
 
 opencensus is intentionally NOT used (the Django scaffold's deprecated path) — PY-D7.
 
-On a shard that names its node collector (OTEL_EXPORTER_OTLP_ENDPOINT), the same traces also go
-to that collector over OTLP gRPC, or only there when the app has no connection string
+On a shard that names its node collector (OTEL_EXPORTER_OTLP_ENDPOINT), the same traces and log
+lines also go to that collector over OTLP gRPC, or only there when the app has no connection string
 (:mod:`app.node_collector`).
 """
 
@@ -34,6 +34,7 @@ from app.node_collector import (
     instrument_database_calls,
     instrument_outgoing_calls_of_urllib_and_httpx,
     is_node_collector_named,
+    send_log_lines_to_node_collector,
 )
 
 logger = logging.getLogger("app")
@@ -82,10 +83,10 @@ def configure_telemetry(
     node_collector_endpoint: str | None = None,
     environment: str | None = None,
 ) -> bool:
-    """Configure Azure Monitor if a real connection string is present, and send the traces to the
-    shard's node collector too if the shard names one (:mod:`app.node_collector`), naming the
-    environment the app runs in on them. Returns whether the app records its traces at all, to
-    either or both.
+    """Configure Azure Monitor if a real connection string is present, and send the traces and the
+    log lines to the shard's node collector too if the shard names one (:mod:`app.node_collector`),
+    naming the environment the app runs in on them. Returns whether the app records its traces at
+    all, to either or both.
 
     With no node collector address, nothing of the node collector is set up, and Azure Monitor is
     given only its own options.
@@ -96,7 +97,7 @@ def configure_telemetry(
     if not _looks_configured(connection_string):
         logger.info("Azure Monitor telemetry not configured (no connection string); skipping.")
         if sends_to_node_collector:
-            return _configure_node_collector_only(node_collector_endpoint, environment)
+            return _configure_node_collector_only(node_collector_endpoint, logger_name, environment)
         return False
     try:
         from azure.monitor.opentelemetry import configure_azure_monitor
@@ -119,7 +120,10 @@ def configure_telemetry(
             # names the environment too, as the collector's spans must. App Insights' records keep
             # the app's name as their cloud role; the environment reaches App Insights only in the
             # resource record the monitor library sends beside the traces (_OTELRESOURCE_).
-            span_processors.append(build_node_collector_span_processor(node_collector_endpoint))
+            node_collector_span_processor = build_node_collector_span_processor(
+                node_collector_endpoint
+            )
+            span_processors.append(node_collector_span_processor)
             node_collector_options["resource"] = build_node_collector_resource(environment)
         configure_azure_monitor(
             connection_string=connection_string,
@@ -137,6 +141,11 @@ def configure_telemetry(
         # the id on its own record, would reach App Insights with the request's id.
         for handler in logging.getLogger(logger_name).handlers:
             handler.addFilter(CorrelationIdFilter())
+        # After the monitor library, which adds no handler to a logger that has one of this kind.
+        if sends_to_node_collector:
+            send_log_lines_to_node_collector(
+                node_collector_endpoint, logger_name, environment, node_collector_span_processor
+            )
         logger.info("Azure Monitor telemetry configured.")
         return True
     except Exception:  # pragma: no cover - defensive; never crash on telemetry wiring
@@ -144,11 +153,14 @@ def configure_telemetry(
         return False
 
 
-def _configure_node_collector_only(endpoint: str, environment: str | None) -> bool:
-    """Sends the traces to the node collector alone, on a shard that names one and gives the app
-    no Application Insights connection string. The spans are the ones the Azure Monitor path
-    records: each request (instrument_requests), and each outgoing call without its query text,
-    made with requests, urllib3, urllib or httpx, plus each statement sent to the database.
+def _configure_node_collector_only(
+    endpoint: str, logger_name: str, environment: str | None
+) -> bool:
+    """Sends the traces and the log lines to the node collector alone, on a shard that names one and
+    gives the app no Application Insights connection string. The spans are the ones the Azure
+    Monitor path records: each request (instrument_requests), and each outgoing call without its
+    query text, made with requests, urllib3, urllib or httpx, plus each statement sent to the
+    database. The lines are the ones that path sends, those of the named logger.
 
     Every trace is kept, as in the Azure Monitor path: the tracer keeps each span whatever the
     caller's trace header or OTEL_TRACES_SAMPLER says.
@@ -158,15 +170,17 @@ def _configure_node_collector_only(endpoint: str, environment: str | None) -> bo
             sampler=ALWAYS_ON, resource=build_node_collector_resource(environment)
         )
         tracer_provider.add_span_processor(_OutgoingCallQueryTextRemovingSpanProcessor())
-        tracer_provider.add_span_processor(build_node_collector_span_processor(endpoint))
+        span_processor = build_node_collector_span_processor(endpoint)
+        tracer_provider.add_span_processor(span_processor)
         trace.set_tracer_provider(tracer_provider)
         _instrument_outgoing_calls()
         instrument_outgoing_calls_of_urllib_and_httpx()
         instrument_database_calls()
-        logger.info("Traces sent to the node collector only (no connection string).")
+        send_log_lines_to_node_collector(endpoint, logger_name, environment, span_processor)
+        logger.info("Traces and log lines sent to the node collector only (no connection string).")
         return True
     except Exception:  # pragma: no cover - defensive; never crash on telemetry wiring
-        logger.exception("Failed to configure the traces to the node collector.")
+        logger.exception("Failed to configure the traces and log lines to the node collector.")
         return False
 
 

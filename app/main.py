@@ -24,6 +24,8 @@ from app.config import get_secrets, get_settings
 from app.health_tester import HealthTester
 from app.logging_config import configure_logging
 from app.middleware import NO_STORE_HEADER, correlation_id_middleware, no_store_middleware
+from app.node_collector import is_node_collector_named
+from app.request_operation import name_each_request
 from app.telemetry import configure_telemetry, instrument_requests
 
 # Instantiating the settings validates configuration at boot → fail fast (PY-D21).
@@ -36,7 +38,8 @@ logger = logging.getLogger("app")
 
 # Telemetry is configured before the FastAPI app is created, and the app records its requests
 # once it is built, below (P5 / PY-D7): to Application Insights when the app has a connection
-# string, and to the shard's node collector when the shard names one (plan step 179).
+# string, and to the shard's node collector, with its log lines, when the shard names one (plan
+# steps 179 and 1534).
 telemetry_configured = configure_telemetry(
     settings.azure_app_insights_connection_string,
     logger_name="app",
@@ -96,6 +99,9 @@ app = FastAPI(
 # carry its operation.
 if telemetry_configured:
     instrument_requests(app)
+    # The request's name on every record the node collector gets (app/request_operation.py).
+    if is_node_collector_named(settings.node_collector_endpoint):
+        name_each_request(app)
 
 # Middleware: the one added last runs first.
 

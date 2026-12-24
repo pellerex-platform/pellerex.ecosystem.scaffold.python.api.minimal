@@ -82,9 +82,9 @@ spec:
                 fieldRef:
                   fieldPath: {{ $v | quote }}
             {{- end }}
-            # The shard's node collector, where the app sends its traces over OTLP gRPC
-            # (app/node_collector.py). Left out of the pod when nodeCollectorEndpoint is empty, the
-            # default: the app then sends no OTLP at all.
+            # The shard's node collector, where the app sends its traces and log lines over OTLP
+            # gRPC (app/node_collector.py). Left out of the pod when nodeCollectorEndpoint is empty,
+            # the default: the app then sends no OTLP at all.
             {{- with .Values.nodeCollectorEndpoint }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ . | quote }}
