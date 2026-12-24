@@ -16,6 +16,7 @@ from pathlib import Path
 
 import mssql_python
 import pytest
+from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -31,7 +32,7 @@ ROOT = Path(__file__).parent.parent
 CONNECTION_STRING = "InstrumentationKey=00000000-0000-0000-0000-000000000000"
 
 # The node collector's address on AWS shards.
-AWS_NODE_COLLECTOR = "http://otel-collector.monitoring:4317"
+AWS_NODE_COLLECTOR = "http://customer-apps-collector.monitoring:4317"
 
 # The database connection string, in the form EngineeringOps writes into the app's vault.
 DATABASE_CONNECTION_STRING = (
@@ -211,12 +212,12 @@ os._exit(0)
 
 def run_in_a_process_of_its_own(script: str, tmp_path: Path, *args: str, **environment: str):
     """Runs the script with the app's folder on the path and in production, as a pod runs it,
-    with nothing from the test's own surroundings that names an app, a collector or a monitor."""
+    with nothing from the test's own surroundings that names an app or a collector. It has no
+    Application Insights, whatever the app's own config holds: a test that wants it names it."""
     left_out = {
         "OTEL_SERVICE_NAME",
         "OTEL_EXPORTER_OTLP_ENDPOINT",
         "OTEL_RESOURCE_ATTRIBUTES",
-        "AZURE_APP_INSIGHTS_CONNECTION_STRING",
     }
     run = subprocess.run(
         [sys.executable, "-c", script, *args],
@@ -226,6 +227,7 @@ def run_in_a_process_of_its_own(script: str, tmp_path: Path, *args: str, **envir
             "PYTHONPATH": str(ROOT),
             "ENVIRONMENT": "production",
             "LOG_FILE_ENABLED": "false",
+            "AZURE_APP_INSIGHTS_CONNECTION_STRING": "",
             # The monitor library keeps the records it could not send in the temporary folder.
             "TMPDIR": str(tmp_path),
             # No call to the monitor library's settings address at Microsoft, and none of its usage
@@ -321,6 +323,7 @@ def test_the_database_check_sends_a_client_span_naming_the_server_and_the_databa
         "db.statement": "SELECT 1",
         "net.peer.name": "sql.example.com",
         "net.peer.port": 1433,
+        "RequestOperation": "GET /health/database",
     }
 
 
@@ -351,14 +354,17 @@ def test_a_collector_that_does_not_answer_never_slows_the_apps_requests(tmp_path
 @pytest.fixture
 def exporters_and_connections_started(monkeypatch) -> list[str]:
     """Each OTLP exporter made and each gRPC connection opened, kept here instead of made."""
-    from opentelemetry.exporter.otlp.proto.grpc import exporter, trace_exporter
+    from opentelemetry.exporter.otlp.proto.grpc import _log_exporter, exporter, trace_exporter
 
     started: list[str] = []
 
-    def keep(what_started: str):
-        return lambda *args, **kwargs: started.append(what_started)
+    def keep(what_started: str, in_its_place=None):
+        return lambda *args, **kwargs: started.append(what_started) or in_its_place
 
     monkeypatch.setattr(trace_exporter, "OTLPSpanExporter", keep("exporter"))
+    monkeypatch.setattr(
+        _log_exporter, "OTLPLogExporter", keep("log exporter", InMemoryLogRecordExporter())
+    )
     monkeypatch.setattr(exporter, "insecure_channel", keep("insecure_channel"))
     monkeypatch.setattr(exporter, "secure_channel", keep("secure_channel"))
     return started
@@ -535,13 +541,18 @@ def test_an_app_without_httpx_writes_no_error_line_as_it_starts(monkeypatch, cap
 @pytest.fixture
 def tracer_set_up_for_the_node_collector_alone(monkeypatch, telemetry_set_up_undone_afterwards):
     """The tracer the app sets up for the process, kept here instead of made the process's own, so
-    the other tests run without it. Its exporter never sends: no span is made. The instrumentation
-    it switches on is switched off afterwards, and the database driver's connect put back."""
+    the other tests run without it. Its exporter never sends: no span is made, and the log lines
+    go to a stand-in. The instrumentation it switches on is switched off afterwards, and the
+    database driver's connect put back."""
+    from opentelemetry.exporter.otlp.proto.grpc import _log_exporter
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
     from opentelemetry.instrumentation.urllib import URLLibInstrumentor
 
     set_up: list = []
     monkeypatch.setattr(telemetry.trace, "set_tracer_provider", set_up.append)
+    monkeypatch.setattr(
+        _log_exporter, "OTLPLogExporter", lambda **options: InMemoryLogRecordExporter()
+    )
     connect = mssql_python.connect
     yield set_up
     mssql_python.connect = connect
@@ -569,5 +580,8 @@ def test_with_no_connection_string_the_app_keeps_every_span_for_the_node_collect
     # The query text leaves each outgoing call's span before the span reaches the exporter.
     assert [
         type(processor) for processor in tracer_provider._active_span_processor._span_processors
-    ] == [telemetry._OutgoingCallQueryTextRemovingSpanProcessor, BatchSpanProcessor]
+    ] == [
+        telemetry._OutgoingCallQueryTextRemovingSpanProcessor,
+        node_collector.NodeCollectorSpanProcessor,
+    ]
     assert hasattr(mssql_python.connect, "__wrapped__")

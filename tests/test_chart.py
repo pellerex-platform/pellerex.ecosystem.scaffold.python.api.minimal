@@ -142,8 +142,8 @@ def test_a_pod_that_stops_has_up_to_2_minutes_in_all_to_leave():
 
 @pytest.mark.parametrize("environment", ["production", "staging", "qualityassurance"])
 def test_no_values_file_names_a_node_collector_so_the_app_sends_no_otlp(environment):
-    # The address that switches the traces to a shard's node collector on comes with the
-    # templates' AWS values, not here.
+    # The address that switches the traces and log lines to a shard's node collector on comes with
+    # the templates' AWS values, not here.
     values = (HELM / f"values.{environment}.yaml").read_text(encoding="utf-8").splitlines()
 
     assert 'nodeCollectorEndpoint: ""' in values

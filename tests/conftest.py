@@ -1,6 +1,7 @@
 """Shared test fixtures."""
 
 import importlib
+import logging
 import os
 
 # The app validates ENVIRONMENT at boot (PY-D21); set it before importing the app.
@@ -25,13 +26,17 @@ def client():
 @pytest.fixture
 def telemetry_set_up_undone_afterwards():
     """For a test that runs configure_telemetry, which sets up the whole process: it instruments
-    the outgoing calls made with requests and urllib3, and names the app in OTEL_SERVICE_NAME. Both
-    are undone after the test, so the other tests run without them."""
+    the outgoing calls made with requests and urllib3, names the app in OTEL_SERVICE_NAME, and
+    gives the app logger a handler that sends its lines to a node collector. All are undone after
+    the test, so the other tests run without them."""
     from opentelemetry.instrumentation.requests import RequestsInstrumentor
     from opentelemetry.instrumentation.urllib3 import URLLib3Instrumentor
 
     app_name_before = os.environ.get("OTEL_SERVICE_NAME")
+    app_logger = logging.getLogger("app")
+    handlers_before = app_logger.handlers[:]
     yield
+    app_logger.handlers = handlers_before
     for instrumentor in (RequestsInstrumentor(), URLLib3Instrumentor()):
         if instrumentor.is_instrumented_by_opentelemetry:
             instrumentor.uninstrument()

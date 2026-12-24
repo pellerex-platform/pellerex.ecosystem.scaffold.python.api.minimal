@@ -18,9 +18,9 @@ global:
   envValuesFrom:
     Runtime__IpAddress: status.podIP
 
-# The address of the shard's node collector, where the app sends its traces over OTLP gRPC (on AWS
-# http://otel-collector.monitoring:4317). Empty, the default: the app sends no OTLP at all, and its
-# traces go to Application Insights only, as before.
+# The address of the shard's node collector, where the app sends its traces and log lines over OTLP
+# gRPC (on AWS http://customer-apps-collector.monitoring:4317). Empty, the default: the app sends no
+# OTLP at all, and its traces and log lines go to Application Insights only, as before.
 nodeCollectorEndpoint: ""
 
 secretProviderClass:

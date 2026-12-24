@@ -11,6 +11,8 @@ Three sinks, all stdlib — no extra dependencies:
    :mod:`app.telemetry`) attaches the first-party OTel exporter to the ``app`` logger, so
    every record logged under ``app.*`` also lands in App Insights (in-process, no collector).
 
+On a shard that names a node collector, :mod:`app.node_collector` sends the same records there.
+
 Every record is enriched with ``service.name`` / ``service.version`` /
 ``deployment.environment`` and, within a request, ``correlation_id`` (see
 :mod:`app.middleware`). The minimum level is config-driven (``log_level`` /
@@ -44,7 +46,8 @@ class CorrelationIdFilter(logging.Filter):
 
     A handler filter only reaches the records of the handler it is on. The root sinks get
     this filter in :func:`configure_logging`; the App Insights handler, which sits on the
-    ``app`` logger and runs before them, gets it in :func:`app.telemetry.configure_telemetry`.
+    ``app`` logger and runs before them, gets it in :func:`app.telemetry.configure_telemetry`, and
+    the node collector's, on the same logger, in :mod:`app.node_collector`.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
