@@ -58,15 +58,24 @@ class Sink(logging.Handler):
 
 
 @pytest.fixture
-def served():
-    """A small app behind the real middleware, whose one route writes a log record, and a sink
-    that receives every record written under the ``app`` logger."""
+def sink():
+    """A sink that receives every record written under the ``app`` logger."""
     sink = Sink()
     app_logger = logging.getLogger("app")
     level_before = app_logger.level
     app_logger.addHandler(sink)
     app_logger.setLevel(logging.INFO)
 
+    yield sink
+
+    app_logger.removeHandler(sink)
+    app_logger.setLevel(level_before)
+
+
+@pytest.fixture
+def served(sink):
+    """A small app behind the real middleware, whose one route writes a log record, and the sink
+    of the records."""
     api = FastAPI()
     api.middleware("http")(correlation_id_middleware)
 
@@ -77,9 +86,6 @@ def served():
 
     with TestClient(api) as test_client:
         yield test_client, sink
-
-    app_logger.removeHandler(sink)
-    app_logger.setLevel(level_before)
 
 
 def call(test_client: TestClient, sent: str | None):
@@ -137,6 +143,27 @@ def test_the_real_app_returns_the_callers_id(client):
     response = client.get("/v1/hello", headers={HEADER: "order-42"})
 
     assert response.headers[HEADER] == "order-42"
+
+
+@pytest.mark.parametrize("sent", ["order-42", None, "<script>"])
+def test_a_failed_request_gives_one_id_to_its_reply_its_error_and_its_request_line(
+    monkeypatch, sink, sent
+):
+    from app.main import app
+
+    def fail():
+        raise RuntimeError("the sample route failed")
+
+    monkeypatch.setattr("app.routers.hello.get_settings", fail)
+    test_client = TestClient(app, raise_server_exceptions=False)
+
+    response = test_client.get("/v1/hello", headers={} if sent is None else {HEADER: sent})
+
+    assert response.status_code == 500
+    returned = response.headers[HEADER]
+    assert returned == "order-42" if sent == "order-42" else NEW_ID.fullmatch(returned)
+    assert sink.id_on("Unhandled error on GET /v1/hello") == returned
+    assert sink.id_on("HTTP GET /v1/hello responded 500") == returned
 
 
 def test_a_record_written_outside_a_request_gets_no_id():

@@ -349,6 +349,8 @@ def test_the_line_that_says_a_request_failed_carries_its_name_and_the_error(serv
 
     assert line["level"] == "ERROR"
     assert line["attributes"]["RequestOperation"] == "GET /v1/fails"
+    request_line = line_starting(collector.lines, "HTTP GET /v1/fails responded 500")
+    assert line["attributes"]["CorrelationId"] == request_line["attributes"]["CorrelationId"]
     assert line["attributes"]["exception.type"] == "RuntimeError"
 
 
@@ -464,14 +466,51 @@ assert TestClient(app).get("/v1/writes-a-wrong-line").status_code == 200
 )
 
 
-def test_a_wrongly_written_line_fails_no_request_and_loses_no_other_line(tmp_path):
-    with StandInCollector() as collector:
+@pytest.mark.parametrize(
+    "places",
+    [{"node collector"}, {"Azure Monitor"}, {"node collector", "Azure Monitor"}],
+    ids=["node collector", "Azure Monitor", "both"],
+)
+def test_a_wrongly_written_line_fails_no_request_and_loses_no_other_line(tmp_path, places):
+    with StandInCollector() as collector, StandInHttpServer() as http_server:
+        settings = {}
+        if "node collector" in places:
+            settings["OTEL_EXPORTER_OTLP_ENDPOINT"] = collector.address
+        if "Azure Monitor" in places:
+            settings.update(http_server.as_the_monitor())
+        run_in_a_process_of_its_own(WRITE_A_WRONG_LINE, tmp_path, **settings)
+
+    texts = {
+        "node collector": [line["text"] for line in collector.lines],
+        "Azure Monitor": [
+            record["data"]["baseData"]["message"]
+            for record in http_server.monitor_records
+            if record["data"]["baseType"] == "MessageData"
+        ],
+    }
+    for place, arrived in texts.items():
+        expected = ["line before", "line after"] if place in places else []
+        assert [text for text in arrived if text.startswith("line ")] == expected
+
+
+def test_azure_monitor_gets_each_line_in_the_format_its_own_setting_asks_for(tmp_path):
+    with StandInHttpServer() as http_server:
         run_in_a_process_of_its_own(
-            WRITE_A_WRONG_LINE, tmp_path, OTEL_EXPORTER_OTLP_ENDPOINT=collector.address
+            WRITE_A_WRONG_LINE,
+            tmp_path,
+            PYTHON_APPLICATIONINSIGHTS_LOGGING_FORMAT="%(levelname)s: %(message)s",
+            **http_server.as_the_monitor(),
         )
 
-    texts = [line["text"] for line in collector.lines]
-    assert texts[-3:-1] == ["line before", "line after"]
+    texts = [
+        record["data"]["baseData"]["message"]
+        for record in http_server.monitor_records
+        if record["data"]["baseType"] == "MessageData"
+    ]
+    assert [text for text in texts if text.startswith("INFO: line ")] == [
+        "INFO: line before",
+        "INFO: line after",
+    ]
 
 
 # Each error's stack holds its message, so it is longer than 40,000 characters. Each kind of record

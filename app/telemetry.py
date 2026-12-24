@@ -21,12 +21,14 @@ import re
 
 from fastapi import FastAPI
 from opentelemetry import trace
+from opentelemetry._logs import get_logger_provider
 from opentelemetry.context import Context
+from opentelemetry.instrumentation.logging.handler import LoggingHandler
 from opentelemetry.sdk import trace as trace_sdk
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import Span, SpanKind
 
-from app.logging_config import SERVICE_NAME, CorrelationIdFilter
+from app.logging_config import SERVICE_NAME, CorrelationIdFilter, TelemetryLineHandler
 from app.middleware import HEALTH_PATHS
 from app.node_collector import (
     build_node_collector_resource,
@@ -136,9 +138,10 @@ def configure_telemetry(
         _instrument_outgoing_calls()
         if sends_to_node_collector:
             instrument_database_calls()
+        _send_lines_with_the_apps_own_handler(logging.getLogger(logger_name))
         # The exporter's handler sits on this logger and runs before the root sinks, so it
-        # needs the correlation filter itself: without it only the request line, which sets
-        # the id on its own record, would reach App Insights with the request's id.
+        # needs the correlation filter itself: without it only the lines that set the id on
+        # their own record would reach App Insights with the request's id.
         for handler in logging.getLogger(logger_name).handlers:
             handler.addFilter(CorrelationIdFilter())
         # After the monitor library, which adds no handler to a logger that has one of this kind.
@@ -151,6 +154,18 @@ def configure_telemetry(
     except Exception:  # pragma: no cover - defensive; never crash on telemetry wiring
         logger.exception("Failed to configure Azure Monitor telemetry.")
         return False
+
+
+def _send_lines_with_the_apps_own_handler(app_logger: logging.Logger) -> None:
+    """Puts TelemetryLineHandler in the place of the handler the monitor library added to the app's
+    logger. It sends the same lines to the same place, through the library's own provider, in the
+    format the library was given (PYTHON_APPLICATIONINSIGHTS_LOGGING_FORMAT), if any."""
+    for library_handler in app_logger.handlers[:]:
+        if type(library_handler) is LoggingHandler:
+            line_handler = TelemetryLineHandler(logger_provider=get_logger_provider())
+            line_handler.setFormatter(library_handler.formatter)
+            app_logger.removeHandler(library_handler)
+            app_logger.addHandler(line_handler)
 
 
 def _configure_node_collector_only(

@@ -7,9 +7,9 @@ Three sinks, all stdlib — no extra dependencies:
    ``settings.log_file_directory``, pruned after ``settings.log_retention_days``. In-cluster
    the directory is a writable ``emptyDir`` (``/var/log/app``) mounted by the Helm chart, so
    the read-only root filesystem stays intact.
-3. **Azure Application Insights** — NOT a handler here: ``configure_azure_monitor`` (see
-   :mod:`app.telemetry`) attaches the first-party OTel exporter to the ``app`` logger, so
-   every record logged under ``app.*`` also lands in App Insights (in-process, no collector).
+3. **Azure Application Insights**, set up in :mod:`app.telemetry`: the first-party OTel exporter,
+   fed by :class:`TelemetryLineHandler` on the ``app`` logger, so every record logged under
+   ``app.*`` also lands in App Insights (in-process, no collector).
 
 On a shard that names a node collector, :mod:`app.node_collector` sends the same records there.
 
@@ -28,6 +28,8 @@ import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 
+from opentelemetry.instrumentation.logging.handler import LoggingHandler
+
 from app.middleware import get_correlation_id
 
 SERVICE_NAME = "RepoUniqueNormalisedIdentifier"
@@ -41,8 +43,9 @@ class CorrelationIdFilter(logging.Filter):
     """Stamps the request's correlation id onto every record written while it is served.
 
     ``CorrelationId`` (PascalCase) matches the .NET/Serilog property name the portal's
-    Logs tab reads. Records that already carry it (the middleware request line sets it
-    via ``extra``) are left untouched, and a record written outside a request gets none.
+    Logs tab reads. Records that already carry it (the middleware's request line and the line of
+    an unhandled error set it via ``extra``) are left untouched, and a record written outside a
+    request gets none.
 
     A handler filter only reaches the records of the handler it is on. The root sinks get
     this filter in :func:`configure_logging`; the App Insights handler, which sits on the
@@ -55,6 +58,18 @@ class CorrelationIdFilter(logging.Filter):
         if correlation_id and not getattr(record, "CorrelationId", ""):
             record.CorrelationId = correlation_id
         return True
+
+
+class TelemetryLineHandler(LoggingHandler):
+    """The OpenTelemetry handler that sends the app's lines to Application Insights and to the node
+    collector, reporting a line it cannot write, such as one whose values do not fit its text, on
+    the error output, as Python's own handlers do. So no line fails the request that wrote it."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            super().emit(record)
+        except Exception:
+            self.handleError(record)
 
 
 # LogRecord attributes that are logging-machinery internals, not caller-supplied

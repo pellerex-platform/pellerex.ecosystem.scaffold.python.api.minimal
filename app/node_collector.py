@@ -26,7 +26,6 @@ from typing import Any
 
 import mssql_python
 from opentelemetry.instrumentation.dbapi import DatabaseApiIntegration, wrap_connect
-from opentelemetry.instrumentation.logging.handler import LoggingHandler
 from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.environment_variables import (
@@ -38,7 +37,7 @@ from opentelemetry.sdk.resources import SERVICE_NAME as SERVICE_NAME_ATTRIBUTE
 from opentelemetry.sdk.trace import SpanProcessor
 
 from app.database_check import DATABASE_CHECK_DRIVER_SETTING_NAMES
-from app.logging_config import SERVICE_NAME, CorrelationIdFilter
+from app.logging_config import SERVICE_NAME, CorrelationIdFilter, TelemetryLineHandler
 from app.node_collector_records import (
     MAX_RECORDS_IN_ONE_CALL,
     NodeCollectorLineProcessor,
@@ -107,22 +106,10 @@ def send_log_lines_to_node_collector(
             max_export_batch_size=_read_records_in_one_call(OTEL_BLRP_MAX_EXPORT_BATCH_SIZE),
         )
     )
-    handler = _NodeCollectorLineHandler(logger_provider=line_provider)
+    handler = TelemetryLineHandler(logger_provider=line_provider)
     handler.addFilter(CorrelationIdFilter())
     logging.getLogger(logger_name).addHandler(handler)
     _send_what_is_held_as_the_app_stops(line_provider, span_processor)
-
-
-class _NodeCollectorLineHandler(LoggingHandler):
-    """The OpenTelemetry handler, reporting a line it cannot write, such as one whose values do not
-    fit its text, on the error output, as Python's own handlers do. So no line on its way to the
-    collector ever fails the request that wrote it."""
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            super().emit(record)
-        except Exception:
-            self.handleError(record)
 
 
 def _read_records_in_one_call(setting: str) -> int:
