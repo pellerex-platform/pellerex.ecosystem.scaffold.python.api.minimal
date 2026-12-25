@@ -61,6 +61,8 @@ app/                 FastAPI app: main.py, config.py (Settings + Secrets), telem
                      middleware.py (correlation id + request log + no-store), routers/
 config.{env}.json    Per-env config (carries the tokenised App Insights connection string)
 tests/               pytest: routes, config validation, secret-from-tmpfs read
+acceptance-tests/    black-box tests of the running app, with packages and pytest settings of their
+                     own; no part of the app or its image
 infrastructure/      Helm chart, secret-provider-class-{env}.yaml (and in aws/, the same for an app
                      that runs on AWS), azure-containers-pipelines.yml
 start/               run-local.sh, run-docker.sh, setup-secrets.sh
@@ -95,6 +97,23 @@ pip-audit --strict --requirement requirements.txt
 
 The build runs these tests with coverage in the Dockerfile's `unit-tests` stage and keeps the
 results as the `test-coverage` artifact; a failing test stops the build before the image is built.
+
+## Acceptance Tests
+
+`acceptance-tests/` holds the app's acceptance tests: black-box tests that call the running app over HTTP, as any client does, and never load its code. They have packages and pytest settings of their own, so nothing they use reaches the app or its image, and `pytest` at the root still runs the unit tests in `tests/` alone.
+
+- **The machinery is one package.** `pellerex-testing`, Pellerex's testing library for Python, holds in its acceptance part the client the tests call the app with, set-up and tear-down, the program that runs the tests, the checks every run makes, and the adapter that writes the result file. `acceptance-tests/requirements.in` pins its version and names the feed it comes from; moving to a new version changes that one number, and `requirements.txt` is made again from it with the command at the top of the file. A test file takes it with `from pellerex_testing.acceptance import make_client`. The package's code and its own tests live in the `pellerex.ecosystem.sdk.testing.python` repository.
+- **Every test has a type.** Mark it `@pytest.mark.release`, `@pytest.mark.acceptance`, or both. Release tests are the only ones that ever run against a deployed copy, so they must be safe on live: light, and touching only data they create. Acceptance tests run only against a local copy. A test with no type, or with a mark nobody declared, makes the run an error.
+- **Every test has a name of its own.** The result file keeps a test by its name alone, so two tests with one name, even in different files, make the run an error.
+- **Run a set** against a running copy of the app, with Python 3.12 or later installed:
+  ```bash
+  acceptance-tests/run.sh --type Acceptance --target http://localhost:<port-number> --out result.json
+  ```
+  It ends with 0 when every test passed, 1 when a test failed, and 2 when the run itself broke. The result file holds every test with every request it sent and every response it got, with secrets taken out. It installs the pack's packages first, into a folder of the run's own that goes when it ends, since the adapter comes in the package; when they cannot be installed, the run ends with 2 and pip's errors, and no result file.
+- **Call the app** with `make_client()`, using paths without a leading slash, such as `v1/hello`. When the run has a credential, a folder of files named in `ACCEPTANCE_TESTS_CREDENTIALS`, the client sends it.
+- **Set-up and tear-down.** Name each record a test creates with `name_record("kind")`, create it through the app's API, and register how to remove it with `remove_after_test(name, lambda api: api.delete(...))`. Tear-down removes it after the test, even when the test fails. A record it could not remove fails the test, and the run's result names it, so it can be found by the run's id and removed by hand.
+- **Examples** are in `acceptance-tests/examples`: one Release test, one Acceptance test, and one of both.
+- **`standup.yaml`** tells the stand-up tool how to start this app in a container for a local run.
 
 ## Logging (Serilog parity)
 

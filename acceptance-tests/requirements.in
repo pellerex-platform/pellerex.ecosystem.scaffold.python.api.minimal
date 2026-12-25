@@ -1,0 +1,13 @@
+# The packages the acceptance tests need (the human-edited source of truth), apart from the app's
+# own, so nothing they use reaches the app or its image.
+#
+# requirements.txt is the COMPILED lockfile (this file plus every transitive dependency, each
+# pinned + hashed). Moving to a new version of the testing library is a new number here and the
+# lockfile made again, in this folder:
+#   pip-compile --generate-hashes --output-file=requirements.txt requirements.in
+#
+# The testing library comes from Pellerex's own feed, everything else from PyPI. A package of the
+# library's name on PyPI could never be installed in its place: its hash would not be the pinned one.
+--extra-index-url https://pkgs.dev.azure.com/Pellerex/Public/_packaging/CommonLibrary/pypi/simple/
+pellerex-testing==1.0.0
+pytest==9.2.0
