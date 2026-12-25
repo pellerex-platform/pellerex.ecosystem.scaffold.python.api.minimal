@@ -21,6 +21,7 @@ from opentelemetry.proto.collector.trace.v1 import trace_service_pb2, trace_serv
 from app.logging_config import SERVICE_NAME
 from tests.test_traces_to_the_node_collector import (
     DATABASE_CONNECTION_STRING,
+    MOST_SECONDS_FOR_ONE_REQUEST,
     run_in_a_process_of_its_own,
 )
 
@@ -49,12 +50,11 @@ NAMES_ON_A_REQUEST_LINE = {
 
 class StandInCollector:
     """A gRPC server on this computer that takes traces and log lines, and keeps each call's records
-    and size. It can refuse its first calls of log lines, or take every call and never answer."""
+    and size. It can refuse the call that brings one line, or take every call and never answer."""
 
-    def __init__(self, log_calls_to_refuse: int = 0, never_answers: bool = False) -> None:
+    def __init__(self, line_to_refuse: str | None = None, never_answers: bool = False) -> None:
         self.line_calls: list[tuple[int, list[dict]]] = []
         self.span_calls: list[tuple[int, list[dict]]] = []
-        self._log_calls_to_refuse = log_calls_to_refuse
         self._may_answer = threading.Event()
         if not never_answers:
             self._may_answer.set()
@@ -62,10 +62,10 @@ class StandInCollector:
 
         class Logs(logs_service_pb2_grpc.LogsServiceServicer):
             def Export(self, request, context):
-                if stand_in._log_calls_to_refuse:
-                    stand_in._log_calls_to_refuse -= 1
+                lines = read_lines(request)
+                if line_to_refuse in [line["text"] for line in lines]:
                     context.abort(grpc.StatusCode.INVALID_ARGUMENT, "refused by the stand-in")
-                stand_in.line_calls.append((request.ByteSize(), read_lines(request)))
+                stand_in.line_calls.append((request.ByteSize(), lines))
                 stand_in._may_answer.wait()
                 return logs_service_pb2.ExportLogsServiceResponse()
 
@@ -657,8 +657,8 @@ def test_a_span_with_a_broken_character_arrives_readable_and_so_does_every_span_
     json.dumps(spans, ensure_ascii=False).encode("utf-8")
 
 
-# The first call of lines is refused, which makes the library write a line of its own. The app's
-# next line goes out in a later call.
+# The call that brings the app's first line is refused, which makes the library write a line of its
+# own. The app's next line goes out in a later call.
 WRITE_WHILE_THE_COLLECTOR_REFUSES = (
     KEEP_THE_CONSOLE
     + """
@@ -675,7 +675,7 @@ logger.info("sent after the refused call")
 
 
 def test_the_librarys_own_message_about_a_failed_send_is_never_sent_to_the_collector(tmp_path):
-    with StandInCollector(log_calls_to_refuse=1) as collector:
+    with StandInCollector(line_to_refuse="sent in the refused call") as collector:
         run = run_in_a_process_of_its_own(
             WRITE_WHILE_THE_COLLECTOR_REFUSES,
             tmp_path,
@@ -683,34 +683,55 @@ def test_the_librarys_own_message_about_a_failed_send_is_never_sent_to_the_colle
             OTEL_BLRP_SCHEDULE_DELAY="50",
         )
 
+    # The line the app writes as it sets up the sending goes in the refused call, or in one of its
+    # own before it when the machine is slow.
+    texts = [line["text"] for line in collector.lines]
+    texts = [text for text in texts if not text.startswith("Traces and log lines sent")]
+
     assert "Failed to export logs" in run["console"]
-    assert [line["text"] for line in collector.lines] == ["sent after the refused call"]
+    assert texts == ["sent after the refused call"]
 
 
-# Each call writes ten lines, so the queue, made small, is full at once. Each call is timed.
+# Each call writes ten lines, so the queue, made small, is full at once. Each call is timed. The
+# collector runs in the same process, which ends without waiting for the sends that hang.
 ANSWER_WHILE_THE_COLLECTOR_HANGS = (
     KEEP_THE_CONSOLE
     + """
-from fastapi.testclient import TestClient
-from app.main import app
+import os
 
-logger = logging.getLogger("app.orders")
+from tests.test_log_lines_to_the_node_collector import StandInCollector
 
+with StandInCollector(never_answers=True) as collector:
+    os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = collector.address
 
-@app.get("/v1/writes-ten-lines")
-def writes_ten_lines():
-    for number in range(10):
-        logger.info("line %d", number)
-    return {}
+    from fastapi.testclient import TestClient
+    from app.main import app
 
+    logger = logging.getLogger("app.orders")
 
-slowest = 0.0
-client = TestClient(app)
-for _ in range(200):
-    start = time.perf_counter()
-    assert client.get("/v1/writes-ten-lines").status_code == 200
-    slowest = max(slowest, time.perf_counter() - start)
-assert slowest < 1.0, slowest
+    @app.get("/v1/writes-ten-lines")
+    def writes_ten_lines():
+        for number in range(10):
+            logger.info("line %d", number)
+        return {}
+
+    slowest = 0.0
+    client = TestClient(app)
+    for _ in range(200):
+        start = time.perf_counter()
+        assert client.get("/v1/writes-ten-lines").status_code == 200
+        slowest = max(slowest, time.perf_counter() - start)
+
+    deadline = time.monotonic() + 20
+    while not collector.line_calls and time.monotonic() < deadline:
+        time.sleep(0.02)
+    answered = {
+        "console": console.getvalue(),
+        "slowest": slowest,
+        "lines_in_each_call": [len(lines) for _, lines in collector.line_calls],
+    }
+    print(json.dumps(answered), file=sys.__stdout__, flush=True)
+    os._exit(0)
 """
 )
 
@@ -718,21 +739,21 @@ assert slowest < 1.0, slowest
 def test_a_collector_that_never_answers_slows_and_fails_no_request_and_a_full_queue_drops_lines(
     tmp_path,
 ):
-    with StandInCollector(never_answers=True) as collector:
-        run = run_in_a_process_of_its_own(
-            ANSWER_WHILE_THE_COLLECTOR_HANGS,
-            tmp_path,
-            OTEL_EXPORTER_OTLP_ENDPOINT=collector.address,
-            OTEL_EXPORTER_OTLP_TIMEOUT="1",
-            OTEL_BLRP_MAX_QUEUE_SIZE="8",
-            OTEL_BLRP_MAX_EXPORT_BATCH_SIZE="4",
-            OTEL_BSP_MAX_QUEUE_SIZE="8",
-            OTEL_BSP_MAX_EXPORT_BATCH_SIZE="4",
-        )
+    answered = run_in_a_process_of_its_own(
+        ANSWER_WHILE_THE_COLLECTOR_HANGS,
+        tmp_path,
+        OTEL_BLRP_SCHEDULE_DELAY="60000",
+        OTEL_BLRP_MAX_QUEUE_SIZE="8",
+        OTEL_BLRP_MAX_EXPORT_BATCH_SIZE="4",
+        OTEL_BSP_MAX_QUEUE_SIZE="8",
+        OTEL_BSP_MAX_EXPORT_BATCH_SIZE="4",
+    )
 
-    # The pod asks for at most four records in one call, and gets that.
-    assert max(len(lines) for _, lines in collector.line_calls) == 4
-    assert "Queue full, dropping Log." in run["console"]
+    assert answered["slowest"] < MOST_SECONDS_FOR_ONE_REQUEST
+    # The pod asks for at most four records in one call, and gets that. The long delay keeps fewer
+    # than four from leaving before the first call is made.
+    assert set(answered["lines_in_each_call"]) == {4}
+    assert "Queue full, dropping Log." in answered["console"]
 
 
 # How long one send waits for an answer in the test below.

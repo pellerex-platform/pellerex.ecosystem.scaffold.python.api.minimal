@@ -13,6 +13,11 @@ from app.health_tester import (
     HealthTester,
 )
 
+# The longest that three tests 0.01 seconds apart may take. It leaves room for a computer that is
+# busy with other work, and still tells a right tester from a wrong one: tests a minute apart, as in
+# a deployed app, would take two minutes, and a tester that has stopped never gets to the third.
+MOST_SECONDS_FOR_THREE_TESTS = 5
+
 
 @pytest.fixture
 def lines(caplog):
@@ -153,23 +158,25 @@ def test_a_check_that_times_out_on_its_own_keeps_its_reason(lines):
 
 def test_a_check_that_raises_cancelled_error_of_its_own_has_failed_and_testing_goes_on(lines):
     tests = []
+    third_test = asyncio.Event()
 
     async def test() -> None:
         tests.append(True)
+        if len(tests) == 3:
+            third_test.set()
         raise asyncio.CancelledError("pool closed")
 
     tester = HealthTester([HealthCheck(name="database", test=test)], interval_seconds=0.01)
 
-    async def run_for_a_while() -> None:
+    async def run_three_tests() -> None:
         running = asyncio.create_task(tester.run())
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(third_test.wait(), MOST_SECONDS_FOR_THREE_TESTS)
         assert not running.done(), "the test goes on after a check raised CancelledError"
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
 
-    asyncio.run(run_for_a_while())
+    asyncio.run(run_three_tests())
 
-    assert len(tests) >= 3
     assert tester.started()
     assert not tester.healthy()
     assert re.fullmatch(
@@ -222,21 +229,23 @@ def test_the_app_is_healthy_again_once_its_checks_pass(lines):
 
 def test_run_tests_straight_away_then_on_every_interval_until_cancelled(lines):
     tests = []
+    third_test = asyncio.Event()
 
     async def test() -> None:
         tests.append(True)
+        if len(tests) == 3:
+            third_test.set()
 
     tester = HealthTester([HealthCheck(name="database", test=test)], interval_seconds=0.01)
 
-    async def run_for_a_while() -> bool:
+    async def run_three_tests() -> bool:
         running = asyncio.create_task(tester.run())
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(third_test.wait(), MOST_SECONDS_FOR_THREE_TESTS)
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
         return running.cancelled()
 
-    assert asyncio.run(run_for_a_while()), "run stops when cancelled"
-    assert len(tests) >= 3
+    assert asyncio.run(run_three_tests()), "run stops when cancelled"
 
 
 def test_the_test_runs_once_a_minute_and_a_check_has_ten_seconds():
