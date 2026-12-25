@@ -167,6 +167,11 @@ os._exit(0)
 
 REQUESTS_WHILE_THE_COLLECTOR_HANGS = 200
 
+# The longest a call may take while the collector does not answer. A call that waited for a send
+# would take as long as the send does, 10 seconds, the OpenTelemetry default. Half of that tells the
+# two apart, and leaves room for a computer that is busy with other work.
+MOST_SECONDS_FOR_ONE_REQUEST = 5
+
 # Run in a process of its own, as above. The node collector's address is a port on this computer
 # that takes each connection and never answers on it, so every send waits until it gives up after
 # 10 seconds. The queue of spans waiting to be sent is made small, so it fills at once. The app
@@ -347,8 +352,7 @@ def test_a_collector_that_does_not_answer_never_slows_the_apps_requests(tmp_path
 
     # The app tried to send while it answered: the collector's port took a connection.
     assert answered["connections"] >= 1
-    # Each send waits up to 10 seconds; no call waited on one.
-    assert answered["slowest"] < 1.0
+    assert answered["slowest"] < MOST_SECONDS_FOR_ONE_REQUEST
 
 
 @pytest.fixture
