@@ -61,7 +61,8 @@ app/                 FastAPI app: main.py, config.py (Settings + Secrets), telem
                      middleware.py (correlation id + request log + no-store), routers/
 config.{env}.json    Per-env config (carries the tokenised App Insights connection string)
 tests/               pytest: routes, config validation, secret-from-tmpfs read
-infrastructure/      Helm chart, secret-provider-class-{env}.yaml, azure-containers-pipelines.yml
+infrastructure/      Helm chart, secret-provider-class-{env}.yaml (and in aws/, the same for an app
+                     that runs on AWS), azure-containers-pipelines.yml
 start/               run-local.sh, run-docker.sh, setup-secrets.sh
 Dockerfile           multi-stage python:3.12-slim
 requirements.txt     pinned runtime deps
@@ -142,7 +143,9 @@ Settings precedence: env var (`LOG_LEVEL`,
 never their values. EngineeringOps fills in both when it makes the app; the list of secrets is
 Environment, a starter secret it puts in every vault, and DbConnectionString when a database is
 made with the app. An app made without a vault does not mount these files, so it reads no vault
-secret. No secret value ever lands in the repo, image, config, etcd, or process environment.
+secret. `aws/secret-provider-class-{env}.yaml` lists the same secrets for an app that runs on AWS:
+they come from AWS Secrets Manager, in files with the same names. No secret value ever lands in the
+repo, image, config, etcd, or process environment.
 
 ## Tokens
 
