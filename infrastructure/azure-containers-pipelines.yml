@@ -12,6 +12,19 @@ variables:
     value: "Pellerex.Ecosystem.ManagedApi.RepoUniqueIdentifier"
   - name: dockerRepositoryName
     value: "pellerex/RepoUniqueNormalisedIdentifier"
+  # An app made from this template keeps "yes", so a failing test stops the build. An import writes
+  # "no" when the app's own Dockerfile has no unit-test-results stage to run the tests in.
+  - name: testTheApp
+    value: "yes"
+  # "yes" also runs the steps that check the app on the build machine itself, outside the
+  # Dockerfile: the install of the pinned packages and pip-audit. They expect the files of this
+  # template. "no" leaves them out.
+  - name: checkTheAppOnTheBuildMachine
+    value: "yes"
+  # The chips the image is built for. Change it only when the app's ARM half cannot be built: the
+  # app then cannot run on AWS. An import leaves both.
+  - name: imagePlatforms
+    value: "linux/amd64,linux/arm64"
   - name: pythonVersion
     value: "3.12"
 
@@ -28,6 +41,7 @@ steps:
     inputs:
       versionSpec: "$(pythonVersion)"
     displayName: "Use Python $(pythonVersion)"
+    condition: and(succeeded(), ne(variables['checkTheAppOnTheBuildMachine'], 'no'))
 
   - script: |
       python -m venv .venv
@@ -35,12 +49,14 @@ steps:
       python -m pip install --upgrade pip
       pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
     displayName: "Install pinned dependencies"
+    condition: and(succeeded(), ne(variables['checkTheAppOnTheBuildMachine'], 'no'))
 
   # Supply-chain gate (P8 / PY-D20): fail the build on a known advisory in the pinned deps.
   - script: |
       . .venv/bin/activate
       pip-audit --strict --requirement requirements.txt
     displayName: "pip-audit (supply-chain gate)"
+    condition: and(succeeded(), ne(variables['checkTheAppOnTheBuildMachine'], 'no'))
 
   # The image is built for both kinds of machine chip, x64 and ARM, under one tag, as in the
   # GitHub build, so the app can run on either kind of machine and each pulls its own half. This
@@ -61,15 +77,26 @@ steps:
   # failed, so a build with a failing test publishes nothing.
   - script: docker buildx build --target unit-test-results --output type=local,dest=$(Agent.TempDirectory)/unit-test-results .
     displayName: "Run unit tests"
+    condition: and(succeeded(), ne(variables['testTheApp'], 'no'))
 
   - task: PublishBuildArtifacts@1
     inputs:
       pathtoPublish: "$(Agent.TempDirectory)/unit-test-results/test-coverage"
       artifactName: "test-coverage"
     displayName: "Upload test coverage"
+    condition: and(succeeded(), ne(variables['testTheApp'], 'no'))
 
   - script: grep -qx 0 "$(Agent.TempDirectory)/unit-test-results/unit-tests-exit-code"
     displayName: "Stop when a unit test failed"
+    condition: and(succeeded(), ne(variables['testTheApp'], 'no'))
+
+  - script: echo "No tests of the app ran, because its Dockerfile has no unit-test-results stage."
+    displayName: "Say that no tests ran"
+    condition: and(succeeded(), eq(variables['testTheApp'], 'no'))
+
+  - script: echo "Use Python, Install pinned dependencies and pip-audit did not run, because checkTheAppOnTheBuildMachine is no."
+    displayName: "Say which steps were left out"
+    condition: and(succeeded(), eq(variables['checkTheAppOnTheBuildMachine'], 'no'))
 
   - task: CopyFiles@2
     inputs:
@@ -86,7 +113,7 @@ steps:
 
   # Both halves are built on every branch, so a change that breaks the ARM half shows before it
   # reaches the target branch. Only the build cache keeps them: the target branch pushes them below.
-  - script: docker buildx build --platform linux/amd64,linux/arm64 --output type=cacheonly .
+  - script: docker buildx build --platform "$(imagePlatforms)" --output type=cacheonly .
     displayName: "Build the image for both chip types"
 
   # Only the target branch pushes. On every other branch these steps are left out of the
@@ -104,7 +131,7 @@ steps:
     # newer build. latest and v1.0.0 are still pushed as before. Each tag holds both halves,
     # which the build above left in the build cache.
     - script: >-
-        docker buildx build --platform linux/amd64,linux/arm64 --push
+        docker buildx build --platform "$(imagePlatforms)" --push
         --tag "$(dockerRepositoryName):$(Build.SourceVersion)"
         --tag "$(dockerRepositoryName):latest"
         --tag "$(dockerRepositoryName):v1.0.0" .

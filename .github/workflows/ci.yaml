@@ -11,6 +11,12 @@ permissions:
 env:
   PROJECT_NAME: Pellerex.Ecosystem.ManagedApi.RepoUniqueIdentifier
   DOCKER_REPOSITORY: pellerex/RepoUniqueNormalisedIdentifier
+  # An app made from this template keeps "yes", so a failing test stops the build. An import writes
+  # "no" when the app's own Dockerfile has no unit-test-results stage to run the tests in.
+  TEST_THE_APP: "yes"
+  # The chips the image is built for. Change it only when the app's ARM half cannot be built: the
+  # app then cannot run on AWS. An import leaves both.
+  IMAGE_PLATFORMS: linux/amd64,linux/arm64
 
 # Both jobs name ubuntu-24.04 rather than ubuntu-latest, which GitHub moves to Ubuntu 26
 # from 19 Oct 2026. They stay on 24.04 until this build has been proven on Ubuntu 26.
@@ -61,6 +67,7 @@ jobs:
       # The results are written outside the checkout, so the image build's context stays as
       # it was.
       - name: Run unit tests
+        if: env.TEST_THE_APP != 'no'
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
@@ -69,13 +76,19 @@ jobs:
           outputs: type=local,dest=${{ runner.temp }}/unit-test-results
 
       - name: Upload test coverage
+        if: env.TEST_THE_APP != 'no'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-coverage
           path: ${{ runner.temp }}/unit-test-results/test-coverage/
 
       - name: Stop when a unit test failed
+        if: env.TEST_THE_APP != 'no'
         run: grep -qx 0 "${{ runner.temp }}/unit-test-results/unit-tests-exit-code"
+
+      - name: Say that no tests or checks ran
+        if: env.TEST_THE_APP == 'no'
+        run: echo "::notice::No tests and no checks of the app ran, because its Dockerfile has no unit-test-results stage."
 
       - name: Upload infrastructure artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -98,7 +111,7 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ env.IMAGE_PLATFORMS }}
           push: true
           tags: |
             ${{ env.DOCKER_REPOSITORY }}:${{ github.sha }}
@@ -132,6 +145,7 @@ jobs:
 
       # The same unit tests as in the job above.
       - name: Run unit tests
+        if: env.TEST_THE_APP != 'no'
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
@@ -140,13 +154,19 @@ jobs:
           outputs: type=local,dest=${{ runner.temp }}/unit-test-results
 
       - name: Upload test coverage
+        if: env.TEST_THE_APP != 'no'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-coverage
           path: ${{ runner.temp }}/unit-test-results/test-coverage/
 
       - name: Stop when a unit test failed
+        if: env.TEST_THE_APP != 'no'
         run: grep -qx 0 "${{ runner.temp }}/unit-test-results/unit-tests-exit-code"
+
+      - name: Say that no tests or checks ran
+        if: env.TEST_THE_APP == 'no'
+        run: echo "::notice::No tests and no checks of the app ran, because its Dockerfile has no unit-test-results stage."
 
       # Both halves, so a change that breaks the ARM half shows before it reaches main. Only the
       # build cache keeps the result.
@@ -155,6 +175,6 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ env.IMAGE_PLATFORMS }}
           push: false
           outputs: type=cacheonly
