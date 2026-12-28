@@ -1,9 +1,9 @@
 """The chart's Kubernetes checks act on the health test, which runs once a minute: out of traffic
 after two failed tests, restarted after five, about 5 minutes, and an answer that takes over 5
 seconds counts as failed. Its autoscaler is off until the app's owner switches it on. Its names
-fit, however long the app's own name is. Its pod holds no token for the Kubernetes API. And a pod
-that stops waits 15 seconds first, so the calls it holds finish, with up to 2 minutes in all to
-leave."""
+fit, however long the app's own name is, and the release file installs it under a name of its own.
+Its pod holds no token for the Kubernetes API. And a pod that stops waits 15 seconds first, so the
+calls it holds finish, with up to 2 minutes in all to leave."""
 
 from pathlib import Path
 
@@ -11,6 +11,7 @@ import pytest
 
 HELM = Path(__file__).parent.parent / "infrastructure/Helm"
 CHART = HELM / "templates/deployment.yaml"
+RELEASE_FILE = Path(__file__).parent.parent / ".github/workflows/cd.yaml"
 
 
 def probe_settings(probe: str) -> dict[str, str]:
@@ -183,3 +184,14 @@ def test_the_pod_is_given_the_node_collector_address_only_when_the_shard_names_o
         f"{indent}{{{{- end }}}}",
     ]
     assert sum("OTEL_EXPORTER_OTLP_ENDPOINT" in line for line in chart) == 1
+
+
+# The release file names what the cluster installs the app as, once for each environment. The setup
+# fills the mark in with the app's own name, hyphens kept, so no two apps of an app space are
+# installed under one name. The Dockerfile's unit-tests stage copies in only the chart and the code.
+@pytest.mark.skipif(not RELEASE_FILE.exists(), reason="the release file is not in this build")
+def test_the_app_is_installed_under_a_name_of_its_own_in_every_environment():
+    lines = [line.strip() for line in RELEASE_FILE.read_text(encoding="utf-8").splitlines()]
+    installed_names = [line for line in lines if line.startswith("helm_release_name")]
+
+    assert installed_names == ['helm_release_name: "<managed-service-name>-app"'] * 3
