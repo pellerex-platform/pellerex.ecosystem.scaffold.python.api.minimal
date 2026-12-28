@@ -1,8 +1,9 @@
 """The chart's Kubernetes checks act on the health test, which runs once a minute: out of traffic
 after two failed tests, restarted after five, about 5 minutes, and an answer that takes over 5
-seconds counts as failed. Its autoscaler is off until the app's owner switches it on. Its pod
-holds no token for the Kubernetes API. And a pod that stops waits 15 seconds first, so the calls
-it holds finish, with up to 2 minutes in all to leave."""
+seconds counts as failed. Its autoscaler is off until the app's owner switches it on. Its names
+fit, however long the app's own name is. Its pod holds no token for the Kubernetes API. And a pod
+that stops waits 15 seconds first, so the calls it holds finish, with up to 2 minutes in all to
+leave."""
 
 from pathlib import Path
 
@@ -97,6 +98,26 @@ def test_the_autoscaler_acts_on_every_setting_the_values_files_give_it():
 
     for setting in autoscaling_settings(values):
         assert f".Values.autoscaling.{setting} }}}}" in autoscaler
+
+
+# Kubernetes allows 63 characters in the name of a volume and of a container. The vault's volume has
+# a fixed name, as it only has to be unique in the app's own pod, and the container's name is cut.
+@pytest.mark.parametrize("environment", ["production", "staging", "qualityassurance"])
+def test_every_name_fits_when_the_app_and_its_app_space_have_40_characters_each(environment):
+    long_app_name = f"{'a' * 40}-{'b' * 40}"
+    values = (HELM / f"values.{environment}.yaml").read_text(encoding="utf-8")
+    lines = values.replace("RepoUniqueNormalisedIdentifier", long_app_name).splitlines()
+    starts = "- name: "
+    names = [
+        line.strip().removeprefix(starts).strip('"')
+        for line in lines
+        if line.strip().startswith(starts)
+    ]
+    container_name = '        - name: {{ .Chart.Name | trunc 63 | trimSuffix "-" }}'
+
+    assert names.count("keyvault-volume") == 2
+    assert [name for name in names if len(name) > 63] == []
+    assert container_name in CHART.read_text(encoding="utf-8").splitlines()
 
 
 def test_the_pod_holds_no_token_for_the_kubernetes_api():
