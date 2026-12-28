@@ -29,11 +29,11 @@ secretProviderClass:
 # CSI tmpfs file mount (PY-D6). The app reads secrets via pydantic-settings secrets_dir
 # pointed at this path; no secretObjects, so nothing is synced to a K8s Secret/etcd.
 volumes:
-  - name: RepoUniqueNormalisedIdentifier-keyvault-volume
+  - name: keyvault-volume
     csiSecretProviderClass: RepoUniqueNormalisedIdentifier-api-vault
 
 volumeMounts:
-  - name: RepoUniqueNormalisedIdentifier-keyvault-volume
+  - name: keyvault-volume
     readOnly: true
     mountPath: /mnt/secrets-store
 

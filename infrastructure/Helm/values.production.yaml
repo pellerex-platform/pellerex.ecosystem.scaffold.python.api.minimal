@@ -25,11 +25,11 @@ secretProviderClass:
   enabled: <secret-provider-class-enabled>
 
 volumes:
-  - name: RepoUniqueNormalisedIdentifier-keyvault-volume
+  - name: keyvault-volume
     csiSecretProviderClass: RepoUniqueNormalisedIdentifier-api-vault
 
 volumeMounts:
-  - name: RepoUniqueNormalisedIdentifier-keyvault-volume
+  - name: keyvault-volume
     readOnly: true
     mountPath: /mnt/secrets-store
 
