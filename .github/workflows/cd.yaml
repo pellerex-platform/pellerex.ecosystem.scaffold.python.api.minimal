@@ -21,7 +21,7 @@ jobs:
     uses: pellerex-platform/workflows/.github/workflows/cd.yaml@v1
     with:
       project_name: Pellerex.Ecosystem.ManagedApi.RepoUniqueIdentifier
-      helm_release_name: RepoUniqueIdentifier
+      helm_release_name: "<managed-service-name>-app"
       docker_repository: pellerex/RepoUniqueNormalisedIdentifier
       kubernetes_namespace: <qualityassurance-namespace>
       target_environment: qualityassurance
@@ -33,7 +33,7 @@ jobs:
     uses: pellerex-platform/workflows/.github/workflows/cd.yaml@v1
     with:
       project_name: Pellerex.Ecosystem.ManagedApi.RepoUniqueIdentifier
-      helm_release_name: RepoUniqueIdentifier
+      helm_release_name: "<managed-service-name>-app"
       docker_repository: pellerex/RepoUniqueNormalisedIdentifier
       kubernetes_namespace: <staging-namespace>
       target_environment: staging
@@ -45,7 +45,7 @@ jobs:
     uses: pellerex-platform/workflows/.github/workflows/cd.yaml@v1
     with:
       project_name: Pellerex.Ecosystem.ManagedApi.RepoUniqueIdentifier
-      helm_release_name: RepoUniqueIdentifier
+      helm_release_name: "<managed-service-name>-app"
       docker_repository: pellerex/RepoUniqueNormalisedIdentifier
       kubernetes_namespace: <production-namespace>
       target_environment: production
